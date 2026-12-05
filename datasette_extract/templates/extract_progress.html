@@ -83,11 +83,9 @@ async function pollData() {
     if (data && data.items && data.items.length) {
         outputElement.textContent = JSON.stringify(data.items, null, 2);
     }
-    let finishMessage = 'Extraction complete!';
     if (data && data.error) {
         outputElement.textContent = `Error: ${data.error}`;
         outputElement.style.color = "red";
-        finishMessage = 'Extraction failed';
     }
     if (data.done) {
         clearInterval(pollInterval);
@@ -95,7 +93,12 @@ async function pollData() {
         loadingSpinner.parentNode.removeChild(loadingSpinner);
         const doneMessage = document.createElement("p");
         doneMessage.style.fontWeight = "bold";
-        doneMessage.textContent = finishMessage;
+        if (data.error) {
+            doneMessage.textContent = 'Extraction failed';
+        } else {
+            const count = data.items.length;
+            doneMessage.textContent = `Extracted ${count} ${count === 1 ? 'row' : 'rows'}. Compare the table with your source: the model may have missed records.`;
+        }
         outputElement.parentNode.appendChild(doneMessage);
     }
 }
