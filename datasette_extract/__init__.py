@@ -605,7 +605,7 @@ def database_actions(datasette, actor, database):
             {
                 "href": datasette.urls.database(database) + "/-/extract",
                 "label": "Create table with AI extracted data",
-                "description": "Paste in text or an image to extract structured data",
+                "description": "Paste in text, or upload an image or PDF, to extract structured data",
             }
         ]
 
@@ -624,7 +624,7 @@ def table_actions(datasette, actor, database, table):
             {
                 "href": datasette.urls.table(database, table) + "/-/extract",
                 "label": "Extract data into this table with AI",
-                "description": "Paste in text or an image to extract structured data",
+                "description": "Paste in text, or upload an image or PDF, to extract structured data",
             }
         ]
 
