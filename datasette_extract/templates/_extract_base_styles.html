@@ -43,16 +43,34 @@
     font-family: Helvetica, Arial, sans-serif;
   }
 
+  /* The same look as the inputs of Datasette's create table and alter
+     table dialogs (.table-alter-input in app.css) */
   .extract-form input[type="text"],
   .extract-form select,
   .extract-form textarea {
+    box-sizing: border-box;
     width: 100%;
-    padding: 8px 12px;
-    border: 1px solid #ccc;
-    border-radius: 4px;
-    font-size: 16px;
-    font-family: Helvetica, Arial, sans-serif;
+    min-width: 0;
+    min-height: 46px;
+    padding: 8px 10px;
+    border: 1px solid var(--rule, #d8e6f5);
+    border-radius: 5px;
+    color: var(--ink, #0f0f0f);
+    background: #fff;
+    font: inherit;
+    line-height: 1.35;
     display: block; /* Ensure selects/inputs take full width consistently */
+  }
+
+  .extract-form select {
+    height: 46px;
+  }
+
+  .extract-form input[type="text"]:focus,
+  .extract-form select:focus,
+  .extract-form textarea:focus {
+    border-color: var(--accent, #1a56db);
+    outline: 3px solid rgba(26, 86, 219, 0.12);
   }
 
   /* Default textarea height, can be overridden inline */
