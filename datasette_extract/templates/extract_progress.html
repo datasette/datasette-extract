@@ -189,7 +189,7 @@ async function pollData() {
         reasoningClosed = true;
     }
     showRows(data.items || []);
-    let finishMessage = 'Extraction complete!';
+    let finishMessage = 'Compare the table with your source. The model may have missed records.';
     if (data && data.error) {
         errorElement.textContent = `Error: ${data.error}`;
         errorElement.hidden = false;
