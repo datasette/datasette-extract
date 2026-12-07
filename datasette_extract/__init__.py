@@ -171,6 +171,10 @@ async def extract_to_table(datasette, request):
         raise NotFound("Table '{}' does not exist".format(table))
 
     schema = await db.execute_fn(lambda conn: Database(conn)[table].columns_dict)
+    pks = await db.execute_fn(lambda conn: Database(conn)[table].pks)
+    # An integer primary key that SQLite fills in itself, such as the id
+    # column of a table this plugin created. Not something to extract.
+    auto_pk = pks[0] if len(pks) == 1 and schema.get(pks[0]) is int else None
 
     if request.method == "POST":
         post_vars = await request.form(files=True)
@@ -233,7 +237,7 @@ async def extract_to_table(datasette, request):
         ]
 
     columns = [
-        {"name": name, "type": value, "hint": "", "checked": True}
+        {"name": name, "type": value, "hint": "", "checked": name != auto_pk}
         for name, value in schema.items()
     ]
 
@@ -263,7 +267,12 @@ async def extract_to_table(datasette, request):
                             "type": col["type"].__name__,
                             "hint": col["hint"],
                         }
-                        for i, col in enumerate(columns)
+                        for i, col in enumerate(
+                            # The new table gets an id column of its own
+                            col
+                            for col in columns
+                            if col["name"] != auto_pk
+                        )
                     ]
                 )
             }
@@ -394,6 +403,8 @@ async def extract_table_task(
         def _write(conn):
             with conn:
                 db = Database(conn)
+                if not db[table].exists():
+                    create_table(db, table, properties)
                 db[table].insert(row)
 
         return _write
@@ -574,6 +585,33 @@ def register_routes():
         (r"^/-/extract/progress/(?P<task_id>\w+)$", extract_progress),
         (r"^/-/extract/progress/(?P<task_id>\w+)\.json$", extract_progress_json),
     ]
+
+
+# JSON schema types, as chosen in the form, to column types
+COLUMN_TYPES = {"string": str, "integer": int, "number": float}
+
+
+def create_table(db, table, properties):
+    """
+    Create the table that extracted rows are written to.
+
+    It gets an "id integer primary key" column. Without one SQLite
+    identifies rows by a rowid that can change when the database is
+    vacuumed, which breaks links to those rows.
+
+    The model never supplies the primary key, since a value it repeated
+    would stop the import. If one of the columns to extract is itself
+    called id it is kept as an ordinary column and the primary key is
+    called _id instead.
+    """
+    columns = {
+        name: COLUMN_TYPES.get(property.get("type"), str)
+        for name, property in properties.items()
+    }
+    pk = "id"
+    while pk in columns:
+        pk = "_" + pk
+    db[table].create({pk: int, **columns}, pk=pk)
 
 
 def get_type(type_):
