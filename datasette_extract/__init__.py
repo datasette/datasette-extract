@@ -1,4 +1,5 @@
 import asyncio
+import functools
 from datasette import hookimpl, Response, NotFound, Forbidden
 from datasette.permissions import Action
 from datasette.resources import DatabaseResource, TableResource
@@ -443,6 +444,11 @@ async def extract_table_task(
                             items.append(event)
                             await db.execute_write_fn(make_row_writer(event))
 
+    except asyncio.CancelledError:
+        # Datasette is shutting down, or the task was cancelled. The
+        # finally block still records how far it got.
+        task_info["error"] = error = "Cancelled"
+        raise
     except Exception as ex:
         task_info["error"] = str(ex)
         error = str(ex)
@@ -483,19 +489,22 @@ async def extract_to_table_post(
 
     task_id = str(ulid.ULID())
 
-    asyncio.create_task(
-        extract_table_task(
-            datasette,
-            model_id,
-            database,
-            table,
-            properties,
-            instructions,
-            content,
-            image,
-            task_id,
+    # Datasette keeps a reference to the task, logs it if it crashes and
+    # cancels it on shutdown
+    datasette.add_background_task(
+        functools.partial(
+            extract_table_task,
+            model_id=model_id,
+            database=database,
+            table=table,
+            properties=properties,
+            instructions=instructions,
+            content=content,
+            image=image,
+            task_id=task_id,
             actor=request.actor,
-        )
+        ),
+        name="datasette-extract-{}".format(task_id),
     )
     return Response.redirect(
         datasette.urls.path("/-/extract/progress/{}".format(task_id))
