@@ -504,14 +504,9 @@ async def test_reasoning_is_shown_while_waiting_for_rows():
         prompt_kwargs.append(kwargs)
         return FakeResponse(events())
 
-    class Options:
-        model_fields = {"reasoning_summary": None}
-
     with patch("datasette_llm.LLM.model") as mock_model:
         wrapped = AsyncMock()
         wrapped.prompt = fake_prompt
-        wrapped._model.Options = Options
-        wrapped._options = {}
         mock_model.return_value = wrapped
         post_response = await ds.client.post(
             "/data/-/extract",
@@ -541,56 +536,8 @@ async def test_reasoning_is_shown_while_waiting_for_rows():
     assert progress["error"] is None
     assert progress["status"] == "extracting"
     assert progress["items"] == [{"name": "Sergei"}]
-    # The model has a reasoning_summary option, so it was asked for one
-    assert prompt_kwargs[0]["reasoning_summary"] == "auto"
-
-
-@pytest.mark.asyncio
-async def test_retries_without_reasoning_summary_if_model_refuses_it():
-    ds = Datasette()
-    ds.root_enabled = True
-    ds.add_memory_database("data")
-    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
-    prompt_kwargs = []
-
-    async def events():
-        yield '{"items": [{"name": "Sergei"}]}'
-
-    async def fake_prompt(prompt_text, **kwargs):
-        prompt_kwargs.append(kwargs)
-        if "reasoning_summary" in kwargs:
-            raise Exception("Reasoning summaries are not available")
-        return FakeResponse(events())
-
-    class Options:
-        model_fields = {"reasoning_summary": None}
-
-    with patch("datasette_llm.LLM.model") as mock_model:
-        wrapped = AsyncMock()
-        wrapped.prompt = fake_prompt
-        wrapped._model.Options = Options
-        wrapped._options = {}
-        mock_model.return_value = wrapped
-        post_response = await ds.client.post(
-            "/data/-/extract",
-            data={
-                "table": "people",
-                "content": "Sergei is 4",
-                "name_0": "name",
-                "type_0": "string",
-                "model": "gpt-4.1-mini",
-            },
-            cookies=cookies,
-        )
-        progress_url = post_response.headers["location"] + ".json"
-        for _ in range(50):
-            progress = (await ds.client.get(progress_url, cookies=cookies)).json()
-            if progress.get("done"):
-                break
-            await asyncio.sleep(0.05)
-    assert progress["error"] is None
-    assert progress["items"] == [{"name": "Sergei"}]
-    assert [("reasoning_summary" in k) for k in prompt_kwargs] == [True, False]
+    # Nothing is added to the prompt to ask for reasoning
+    assert "reasoning_summary" not in prompt_kwargs[0]
 
 
 async def _extract(ds, cookies, items_json, columns):
