@@ -414,3 +414,61 @@ async def test_static_assets_respect_base_url(path):
         in html
     )
     assert '"/-/static-plugins/' not in html
+
+
+@pytest.mark.asyncio
+async def test_extraction_cancelled_on_shutdown_is_recorded(tmp_path):
+    """An extraction still running at shutdown is cancelled by Datasette
+    and its row in _datasette_extract says so."""
+    import sqlite3
+
+    db_path = str(tmp_path / "data.db")
+    sqlite3.connect(db_path).execute("vacuum")
+    ds = Datasette([db_path])
+    ds.root_enabled = True
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    started = asyncio.Event()
+
+    async def never_finishes():
+        yield '{"items": [{"name": "Sergei"}'
+        started.set()
+        await asyncio.sleep(60)
+
+    async def fake_prompt(prompt_text, **kwargs):
+        mock_response = AsyncMock()
+        mock_response.__aiter__ = lambda self: never_finishes()
+        return mock_response
+
+    with patch("datasette_llm.LLM.model") as mock_model:
+        wrapped = AsyncMock()
+        wrapped.prompt = fake_prompt
+        mock_model.return_value = wrapped
+        post_response = await ds.client.post(
+            "/data/-/extract",
+            data={
+                "table": "people",
+                "content": "Sergei is 4",
+                "name_0": "name",
+                "type_0": "string",
+                "model": "gpt-4.1-mini",
+            },
+            cookies=cookies,
+        )
+        assert post_response.status_code == 302
+        await asyncio.wait_for(started.wait(), timeout=5)
+        task_id = post_response.headers["location"].split("/")[-1]
+        progress = await ds.client.get(
+            "/-/extract/progress/{}.json".format(task_id), cookies=cookies
+        )
+        assert progress.json()["done"] is False
+        await ds.invoke_shutdown()
+
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    row = conn.execute(
+        "select * from _datasette_extract where id = ?", [task_id]
+    ).fetchone()
+    assert row["error"] == "Cancelled"
+    assert row["completed"] is not None
+    assert row["num_items"] == 1
+    assert [r["name"] for r in conn.execute("select name from people")] == ["Sergei"]
