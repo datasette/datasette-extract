@@ -312,3 +312,57 @@ async def test_forms_have_drop_zone(path):
     assert '<input type="file" id="id_image" name="image">' in html
     assert 'enctype="multipart/form-data"' in html
     assert "extract-page-drop" in html
+
+
+@pytest.mark.asyncio
+async def test_actor_is_passed_to_datasette_llm():
+    """Listing and resolving models is done as the signed-in actor."""
+    ds = Datasette()
+    ds.root_enabled = True
+    ds.add_memory_database("data")
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+
+    async def aiter_empty():
+        return
+        yield
+
+    async def fake_prompt(prompt_text, **kwargs):
+        mock_response = AsyncMock()
+        mock_response.__aiter__ = lambda self: aiter_empty()
+        return mock_response
+
+    from datasette_llm import LLM
+
+    original_models = LLM.models
+    models_actors = []
+
+    async def spy_models(self, actor=None, purpose=None):
+        models_actors.append(actor)
+        return await original_models(self, actor=actor, purpose=purpose)
+
+    with patch("datasette_llm.LLM.models", spy_models):
+        response = await ds.client.get("/data/-/extract", cookies=cookies)
+    assert response.status_code == 200
+    assert models_actors and all(
+        actor and actor["id"] == "root" for actor in models_actors
+    )
+
+    with patch("datasette_llm.LLM.model") as mock_model:
+        wrapped = AsyncMock()
+        wrapped.prompt = fake_prompt
+        mock_model.return_value = wrapped
+        post_response = await ds.client.post(
+            "/data/-/extract",
+            data={
+                "table": "test_table",
+                "content": "Sergei is 4",
+                "name_0": "name",
+                "type_0": "string",
+                "model": "gpt-4.1-mini",
+            },
+            cookies=cookies,
+        )
+        assert post_response.status_code == 302
+        await asyncio.sleep(0.5)
+    assert mock_model.call_args.kwargs["actor"]["id"] == "root"
+    assert mock_model.call_args.kwargs["purpose"] == "extract"

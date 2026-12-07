@@ -133,7 +133,7 @@ async def extract_create_table(datasette, request):
         fields = [{"index": i} for i in range(10)]
 
     # Get available models (those with configured API keys)
-    available_model_objs = await _get_available_models(datasette)
+    available_model_objs = await _get_available_models(datasette, request.actor)
     models = [
         {"id": model.model_id, "name": str(model)} for model in available_model_objs
     ]
@@ -268,7 +268,7 @@ async def extract_to_table(datasette, request):
     )
 
     # Get available models (those with configured API keys)
-    available_model_objs = await _get_available_models(datasette)
+    available_model_objs = await _get_available_models(datasette, request.actor)
     models = [
         {"id": model.model_id, "name": str(model)} for model in available_model_objs
     ]
@@ -301,6 +301,7 @@ async def extract_table_task(
     content,
     image,
     task_id,
+    actor=None,
 ):
     # This task runs in the background and writes to the table as it extracts rows
     events = ijson.sendable_list()
@@ -393,7 +394,7 @@ async def extract_table_task(
     llm = LLM(datasette)
 
     try:
-        model = await llm.model(model_id, purpose=PURPOSE)
+        model = await llm.model(model_id, purpose=PURPOSE, actor=actor)
         prompt = None
         kwargs = {}
         if instructions:
@@ -489,6 +490,7 @@ async def extract_to_table_post(
             content,
             image,
             task_id,
+            actor=request.actor,
         )
     )
     return Response.redirect(
@@ -545,7 +547,7 @@ def get_type(type_):
         return "string"
 
 
-async def _get_available_models(datasette):
+async def _get_available_models(datasette, actor=None):
     """
     Get list of schema-capable async models that have their API keys configured.
     Returns list of model objects.
@@ -554,7 +556,7 @@ async def _get_available_models(datasette):
     from datasette_llm import LLM
 
     llm = LLM(datasette)
-    all_models = await llm.models(purpose=PURPOSE)
+    all_models = await llm.models(actor=actor, purpose=PURPOSE)
 
     available_models = []
     for model in all_models:
@@ -573,7 +575,7 @@ async def _get_available_models(datasette):
 @hookimpl
 def database_actions(datasette, actor, database):
     async def inner():
-        available_models = await _get_available_models(datasette)
+        available_models = await _get_available_models(datasette, actor)
         if not available_models:
             return
         if not await can_extract(datasette, actor, database):
@@ -592,7 +594,7 @@ def database_actions(datasette, actor, database):
 @hookimpl
 def table_actions(datasette, actor, database, table):
     async def inner():
-        available_models = await _get_available_models(datasette)
+        available_models = await _get_available_models(datasette, actor)
         if not available_models:
             return
         if not await can_extract(datasette, actor, database, table):
