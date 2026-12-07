@@ -112,7 +112,7 @@
     {% endif %}
 
     <div class="column-container">
-      <h3 class="column-header">Define Columns</h3>
+      <h3 class="column-header">Define columns</h3>
       <div id="fields-container">
       {% for field in fields %}
         <div class="field-row">
@@ -140,17 +140,17 @@
       </div>
     </div>
 
-    <h3 class="section-title">Enter Your Data</h3>
-    <div class="form-group">
-      <label for="id_content">Paste data here:</label>
-      <textarea name="content" id="id_content" placeholder="Paste content here"></textarea> {# Height set via CSS rule #}
-    </div>
+    <h3 class="section-title">Enter your data</h3>
+    {% include "_extract_drop_zone.html" %}
 
     <div id="processing_message"> {# style="display: none;" handled by CSS #}
       <strong>Processing...</strong> This may take a moment.
     </div>
 
-    {% include "_extract_drop_zone.html" %}
+    <div class="form-group">
+      <label for="id_content">Or paste data here:</label>
+      <textarea name="content" id="id_content" placeholder="Paste content here"></textarea> {# Height set via CSS rule #}
+    </div>
 
     <div class="form-group"> {# Added form-group wrapper for consistency #}
       <label for="id_instructions">Additional instructions:</label>

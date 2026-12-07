@@ -78,16 +78,16 @@ table.formgrid td label {
       {% endif %}
     {% endif %}
 
-    <div class="form-group">
-      <label for="id_content">Paste data here:</label>
-      <textarea name="content" id="id_content" placeholder="Paste content here"></textarea> {# Height set via CSS rule #}
-    </div>
+    {% include "_extract_drop_zone.html" %}
 
     <div id="processing_message"> {# Use standard div, display:none handled by CSS #}
         <strong>Processing...</strong> This may take a moment.
     </div>
 
-    {% include "_extract_drop_zone.html" %}
+    <div class="form-group">
+      <label for="id_content">Or paste data here:</label>
+      <textarea name="content" id="id_content" placeholder="Paste content here"></textarea> {# Height set via CSS rule #}
+    </div>
 
 
     <div class="form-group">

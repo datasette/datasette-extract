@@ -125,7 +125,7 @@ async function addFiles(files) {
     textarea.value +=
       (textarea.value ? "\n\n" : "") + contents.join("\n\n");
     messages.push(
-      `Added the contents of ${texts.map((file) => file.name).join(", ")} above.`,
+      `Added the contents of ${texts.map((file) => file.name).join(", ")} below.`,
     );
   }
 
