@@ -592,3 +592,130 @@ async def test_retries_without_reasoning_summary_if_model_refuses_it():
     assert progress["items"] == [{"name": "Sergei"}]
     assert [("reasoning_summary" in k) for k in prompt_kwargs] == [True, False]
 
+
+async def _extract(ds, cookies, items_json, columns):
+    """Run an extraction into data/people with a fake model, and wait for it."""
+
+    async def events():
+        yield items_json
+
+    async def fake_prompt(prompt_text, **kwargs):
+        return FakeResponse(events())
+
+    data = {"table": "people", "content": "Sergei is 4", "model": "gpt-4.1-mini"}
+    for i, (name, type_) in enumerate(columns):
+        data[f"name_{i}"] = name
+        data[f"type_{i}"] = type_
+    with patch("datasette_llm.LLM.model") as mock_model:
+        wrapped = AsyncMock()
+        wrapped.prompt = fake_prompt
+        mock_model.return_value = wrapped
+        post_response = await ds.client.post(
+            "/data/-/extract", data=data, cookies=cookies
+        )
+        assert post_response.status_code == 302
+        progress_url = post_response.headers["location"] + ".json"
+        for _ in range(50):
+            progress = (await ds.client.get(progress_url, cookies=cookies)).json()
+            if progress.get("done"):
+                break
+            await asyncio.sleep(0.05)
+    return progress
+
+
+async def _columns(db):
+    "(name, type, is primary key) for each column of the people table"
+    return [
+        (row["name"], row["type"], row["pk"])
+        for row in (await db.execute("pragma table_info(people)")).rows
+    ]
+
+
+@pytest.mark.asyncio
+async def test_new_table_has_id_integer_primary_key():
+    ds = Datasette()
+    ds.root_enabled = True
+    db = ds.add_memory_database("data")
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    progress = await _extract(
+        ds,
+        cookies,
+        '{"items": [{"name": "Sergei", "age": 4, "weight": null},'
+        ' {"name": "Cynthia", "age": 7, "weight": 3.5}]}',
+        [("name", "string"), ("age", "integer"), ("weight", "number")],
+    )
+    assert progress["error"] is None
+    columns = await _columns(db)
+    assert columns[:3] == [
+        ("id", "INTEGER", 1),
+        ("name", "TEXT", 0),
+        ("age", "INTEGER", 0),
+    ]
+    # sqlite-utils has called this type both FLOAT and REAL
+    assert columns[3] in (("weight", "REAL", 0), ("weight", "FLOAT", 0))
+    rows = [dict(r) for r in (await db.execute("select * from people")).rows]
+    assert rows == [
+        {"id": 1, "name": "Sergei", "age": 4, "weight": None},
+        {"id": 2, "name": "Cynthia", "age": 7, "weight": 3.5},
+    ]
+
+    # The id column is not offered for extraction into that table, and is
+    # left out when its columns are duplicated to a new table
+    response = await ds.client.get("/data/people/-/extract", cookies=cookies)
+    assert response.status_code == 200
+    assert '<input type="checkbox" name="use_id" id="use_id">' in response.text
+    assert (
+        '<input type="checkbox" checked="checked" name="use_name" id="use_name">'
+        in response.text
+    )
+    fields_raw = response.text.split('><a href="/data/-/extract?_fields=')[1].split(
+        '"'
+    )[0]
+    fields = json.loads(urllib.parse.unquote_plus(fields_raw))
+    assert [field["name"] for field in fields] == ["name", "age", "weight"]
+    assert [field["index"] for field in fields] == [0, 1, 2]
+
+
+@pytest.mark.asyncio
+async def test_extracted_id_column_is_not_the_primary_key():
+    # The model repeats an id here. That must not break the import.
+    ds = Datasette()
+    ds.root_enabled = True
+    db = ds.add_memory_database("data")
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    progress = await _extract(
+        ds,
+        cookies,
+        '{"items": [{"id": "a1", "name": "Sergei"}, {"id": "a1", "name": "Cynthia"}]}',
+        [("id", "string"), ("name", "string")],
+    )
+    assert progress["error"] is None
+    assert await _columns(db) == [
+        ("_id", "INTEGER", 1),
+        ("id", "TEXT", 0),
+        ("name", "TEXT", 0),
+    ]
+    rows = [dict(r) for r in (await db.execute("select * from people")).rows]
+    assert rows == [
+        {"_id": 1, "id": "a1", "name": "Sergei"},
+        {"_id": 2, "id": "a1", "name": "Cynthia"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_rows_added_to_existing_rowid_table():
+    ds = Datasette()
+    ds.root_enabled = True
+    db = ds.add_memory_database("data")
+    await db.execute_write("create table people (name text)")
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    progress = await _extract(
+        ds, cookies, '{"items": [{"name": "Sergei"}]}', [("name", "string")]
+    )
+    assert progress["error"] is None
+    assert (
+        await db.execute("select sql from sqlite_master where name = 'people'")
+    ).first()[0] == "CREATE TABLE people (name text)"
+    assert [r["name"] for r in (await db.execute("select name from people")).rows] == [
+        "Sergei"
+    ]
