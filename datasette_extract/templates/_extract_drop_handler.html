@@ -1,7 +1,45 @@
 <script type="module">
+const zone = document.getElementById("extract-drop-zone");
 const textarea = document.getElementById("id_content");
-const imageInput = document.getElementById("id_image");
+const fileInput = document.getElementById("id_image");
 const processingMessage = document.getElementById("processing_message");
+const zoneText = zone.querySelector(".extract-drop-zone-text");
+const openButton = zone.querySelector(".extract-drop-zone-open");
+const fileRow = zone.querySelector(".extract-drop-zone-file");
+const fileName = zone.querySelector(".extract-drop-zone-file-name");
+const removeButton = zone.querySelector(".extract-drop-zone-remove");
+const note = zone.querySelector(".extract-drop-zone-note");
+const tip = zone.querySelector(".extract-drop-zone-tip");
+
+// The image or PDF that will be sent with the form, or null
+let attachment = null;
+
+function isHeic(file) {
+  return (
+    file.type === "image/heic" ||
+    file.type === "image/heif" ||
+    /\.(heic|heif)$/i.test(file.name || "")
+  );
+}
+
+// Sent to the model as an attachment
+function isAttachment(file) {
+  return (
+    file.type.startsWith("image/") ||
+    file.type === "application/pdf" ||
+    /\.pdf$/i.test(file.name || "") ||
+    isHeic(file)
+  );
+}
+
+// Read into the textarea. Files of no known type are given a try.
+function isText(file) {
+  return (
+    file.type === "" ||
+    file.type.startsWith("text/") ||
+    /(json|xml|yaml|csv)$/i.test(file.type)
+  );
+}
 
 async function convertHeicToJpeg(file) {
   const heic2any = (
@@ -22,85 +60,192 @@ async function convertHeicToJpeg(file) {
   }
 }
 
-function dragOverHandler(event) {
-  event.preventDefault();
-  event.stopPropagation();
-  textarea.classList.add("drag-over");
+function formatSize(bytes) {
+  if (bytes < 1024) {
+    return `${bytes} bytes`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${Math.round(bytes / 1024)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function dragLeaveHandler(event) {
-  event.preventDefault();
-  event.stopPropagation();
-  textarea.classList.remove("drag-over");
+function showNote(messages, isError) {
+  note.textContent = messages.join(" ");
+  note.hidden = !messages.length;
+  note.classList.toggle("is-error", !!isError);
 }
 
-async function dropHandler(event) {
-  event.preventDefault();
-  event.stopPropagation();
-  textarea.classList.remove("drag-over");
+function setAttachment(file) {
+  attachment = file;
+  const dataTransfer = new DataTransfer();
+  if (file) {
+    dataTransfer.items.add(file);
+  }
+  fileInput.files = dataTransfer.files;
+  fileRow.hidden = !file;
+  fileName.textContent = file
+    ? `Attached: ${file.name} (${formatSize(file.size)})`
+    : "";
+}
 
-  const files = Array.from(event.dataTransfer.files);
-  const imageOrPdfFiles = files.filter((file) => file.type.startsWith("image/") || file.type === "application/pdf");
-  const otherFiles = files.filter(
-    (file) =>
-      !file.type.startsWith("image/") && file.type !== "application/pdf",
+// Images and PDFs become the attachment, text files are added to the
+// textarea, anything else is turned away
+async function addFiles(files) {
+  const attachments = files.filter(isAttachment);
+  const texts = files.filter((file) => !isAttachment(file) && isText(file));
+  const rejected = files.filter(
+    (file) => !isAttachment(file) && !isText(file),
   );
+  const messages = [];
+  let isError = false;
 
-  if (imageOrPdfFiles.length > 0) {
-    processingMessage.style.display = "block";
-    const convertedImages = await Promise.all(
-      imageOrPdfFiles.map(async (file) => {
-        if (file.type === "image/heic") {
-          return await convertHeicToJpeg(file);
-        }
-        return file;
-      }),
-    );
-    const validImages = convertedImages.filter((file) => file !== null);
-    if (validImages.length > 0) {
-      const dataTransfer = new DataTransfer();
-      validImages.forEach((file) => dataTransfer.items.add(file));
-      imageInput.files = dataTransfer.files;
+  if (attachments.length) {
+    let file = attachments[0];
+    if (isHeic(file)) {
+      processingMessage.style.display = "block";
+      file = await convertHeicToJpeg(file);
+      processingMessage.style.display = "none";
     }
-    processingMessage.style.display = "none";
+    if (file) {
+      setAttachment(file);
+      if (attachments.length > 1) {
+        messages.push(
+          `Only one image or PDF can be attached, so ${file.name} was used.`,
+        );
+      }
+    } else {
+      isError = true;
+      messages.push(`${attachments[0].name} could not be converted.`);
+    }
   }
 
-  if (otherFiles.length > 0) {
-    const otherContents = await Promise.all(
-      otherFiles.map(
-        (file) =>
-          new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = (e) => {
-              resolve(e.target.result);
-            };
-            reader.onerror = (e) => {
-              reject(new Error("Failed to read file"));
-            };
-            reader.readAsText(file);
-          }),
-      ),
-    );
+  if (texts.length) {
+    const contents = await Promise.all(texts.map((file) => file.text()));
     textarea.value +=
-      (textarea.value ? "\n\n" : "") + otherContents.join("\n\n");
+      (textarea.value ? "\n\n" : "") + contents.join("\n\n");
+    messages.push(
+      `Added the contents of ${texts.map((file) => file.name).join(", ")} above.`,
+    );
   }
+
+  if (rejected.length) {
+    isError = true;
+    messages.push(
+      `${rejected.map((file) => file.name || "That file").join(", ")} ` +
+        `${rejected.length > 1 ? "are" : "is"} not a text file, image or PDF.`,
+    );
+  }
+  showNote(messages, isError);
 }
 
-imageInput.addEventListener("change", async (event) => {
-  const file = event.target.files[0];
-  if (file && file.type === "image/heic") {
-    processingMessage.style.display = "block";
-    const convertedFile = await convertHeicToJpeg(file);
-    if (convertedFile) {
-      const dataTransfer = new DataTransfer();
-      dataTransfer.items.add(convertedFile);
-      imageInput.files = dataTransfer.files;
-    }
-    processingMessage.style.display = "none";
+// The plain file input becomes a drop zone
+zone.classList.add("is-enhanced");
+zoneText.textContent = "Drop a text file, image or PDF here";
+fileInput.tabIndex = -1;
+openButton.hidden = false;
+tip.hidden = false;
+
+openButton.addEventListener("click", () => fileInput.click());
+
+removeButton.addEventListener("click", () => {
+  setAttachment(null);
+  showNote([]);
+  openButton.focus();
+});
+
+fileInput.addEventListener("change", async () => {
+  const files = Array.from(fileInput.files);
+  // The input only ever holds the attachment
+  setAttachment(attachment);
+  await addFiles(files);
+});
+
+function isFileDrag(event) {
+  const types = event.dataTransfer && event.dataTransfer.types;
+  return !!types && Array.from(types).includes("Files");
+}
+
+// Dragging a file over the page shows a drop zone covering it, so the
+// file can be dropped anywhere
+const overlay = document.createElement("div");
+overlay.className = "extract-page-drop";
+overlay.hidden = true;
+// Only a pointer can drag a file here; the "Open a file" button is there
+// for everyone else
+overlay.setAttribute("aria-hidden", "true");
+overlay.innerHTML = `<div class="extract-page-drop-panel">
+  <p class="extract-page-drop-title">Extract data from a file</p>
+  <p class="extract-page-drop-text">Drop a text file to add its contents, or an image or PDF to attach it</p>
+</div>`;
+document.body.appendChild(overlay);
+
+// dragenter and dragleave fire for each element the drag passes over,
+// so the drag has left the page once every enter has had its leave
+let depth = 0;
+
+function hideOverlay() {
+  depth = 0;
+  overlay.hidden = true;
+  zone.classList.remove("is-drop-target");
+}
+
+document.addEventListener("dragenter", (event) => {
+  if (!isFileDrag(event)) {
+    return;
+  }
+  event.preventDefault();
+  overlay.hidden = false;
+  zone.classList.add("is-drop-target");
+  depth += 1;
+});
+
+document.addEventListener("dragover", (event) => {
+  if (overlay.hidden) {
+    return;
+  }
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "copy";
+});
+
+document.addEventListener("dragleave", () => {
+  if (overlay.hidden) {
+    return;
+  }
+  depth -= 1;
+  if (depth <= 0) {
+    hideOverlay();
   }
 });
 
-textarea.addEventListener("dragover", dragOverHandler);
-textarea.addEventListener("dragleave", dragLeaveHandler);
-textarea.addEventListener("drop", dropHandler);
+document.addEventListener("dragend", hideOverlay);
+
+document.addEventListener("drop", async (event) => {
+  if (overlay.hidden) {
+    return;
+  }
+  // Without this the browser would leave the page to show the file
+  event.preventDefault();
+  hideOverlay();
+  const files = Array.from((event.dataTransfer && event.dataTransfer.files) || []);
+  if (!files.length) {
+    return;
+  }
+  await addFiles(files);
+  zone.scrollIntoView({ block: "nearest" });
+});
+
+// Pasting a file, such as a screenshot, attaches it. Copying cells in a
+// spreadsheet also puts a picture of them on the clipboard, which is left
+// alone so that their text is pasted as usual.
+document.addEventListener("paste", async (event) => {
+  const clipboardData = event.clipboardData;
+  const files = Array.from((clipboardData && clipboardData.files) || []);
+  if (!files.length || Array.from(clipboardData.types).includes("text/plain")) {
+    return;
+  }
+  event.preventDefault();
+  await addFiles(files);
+  zone.scrollIntoView({ block: "nearest" });
+});
 </script>

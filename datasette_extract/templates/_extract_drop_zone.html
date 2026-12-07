@@ -1,0 +1,16 @@
+{# Drop zone for a text file, image or PDF. Without JavaScript this is a
+   plain file input; _extract_drop_handler.html turns it into a drop zone. #}
+<div class="extract-drop-zone" id="extract-drop-zone">
+  <p class="extract-drop-zone-main">
+    <svg class="extract-drop-zone-icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M12 12v6"></path><path d="m15 15-3-3-3 3"></path></svg>
+    <label for="id_image" class="extract-drop-zone-text">Or upload an image or PDF:</label>
+    <button type="button" class="extract-drop-zone-open" hidden>Open a file</button>
+  </p>
+  <input type="file" id="id_image" name="image">
+  <p class="extract-drop-zone-file" hidden>
+    <span class="extract-drop-zone-file-name"></span>
+    <button type="button" class="extract-drop-zone-remove">Remove</button>
+  </p>
+  <p class="extract-drop-zone-note" role="status" hidden></p>
+  <p class="extract-drop-zone-tip" hidden>Tip: you can also drop a file anywhere on this page, or paste an image.</p>
+</div>

@@ -294,3 +294,21 @@ async def test_image_upload():
     # Should have received an attachment
     assert len(captured_kwargs) == 1
     assert "attachments" in captured_kwargs[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ("/data/-/extract", "/data/foo/-/extract"))
+async def test_forms_have_drop_zone(path):
+    ds = Datasette()
+    ds.root_enabled = True
+    db = ds.add_memory_database("data")
+    await db.execute_write("create table if not exists foo (id integer primary key)")
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    response = await ds.client.get(path, cookies=cookies)
+    assert response.status_code == 200
+    html = response.text
+    assert 'id="extract-drop-zone"' in html
+    # Still a working file input without JavaScript
+    assert '<input type="file" id="id_image" name="image">' in html
+    assert 'enctype="multipart/form-data"' in html
+    assert "extract-page-drop" in html

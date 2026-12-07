@@ -79,7 +79,7 @@ table.formgrid td label {
     {% endif %}
 
     <div class="form-group">
-      <label for="id_content">Paste data here, or drag and drop text or PDF files:</label>
+      <label for="id_content">Paste data here:</label>
       <textarea name="content" id="id_content" placeholder="Paste content here"></textarea> {# Height set via CSS rule #}
     </div>
 
@@ -87,10 +87,7 @@ table.formgrid td label {
         <strong>Processing...</strong> This may take a moment.
     </div>
 
-    <div class="form-group file-upload"> {# Use standard file-upload structure #}
-      <label>Or upload an image:</label>
-      <input type="file" id="id_image" name="image">
-    </div>
+    {% include "_extract_drop_zone.html" %}
 
 
     <div class="form-group">
