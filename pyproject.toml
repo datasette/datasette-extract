@@ -15,6 +15,7 @@ dependencies = [
     "ijson",
     "python-ulid",
     "datasette-llm>=0.1a5",
+    "llm",
 ]
 [dependency-groups]
 dev = ["pytest", "pytest-asyncio", "pytest-recording", "llm-echo"]
