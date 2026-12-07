@@ -3,7 +3,7 @@ form.extract-form label {
     padding-top: 0.3em;
 }
 
-/* Drop zone under the "Paste data here" textarea, see
+/* Drop zone above the "Or paste data here" textarea, see
    _extract_drop_zone.html and _extract_drop_handler.html */
 .extract-drop-zone {
     box-sizing: border-box;
