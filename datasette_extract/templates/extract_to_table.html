@@ -3,7 +3,7 @@
 {% block title %}Extract{% endblock %}
 
 {% block extra_head %}
-<link type="text/css" rel="stylesheet" href="/-/static-plugins/datasette-extract/extract.css">
+<link type="text/css" rel="stylesheet" href="{{ urls.static_plugins('datasette-extract', 'extract.css') }}">
 {% include "_extract_base_styles.html" %}
 <style>
 /* Specific styles for extract_to_table form */

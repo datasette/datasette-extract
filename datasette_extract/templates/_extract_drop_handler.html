@@ -43,7 +43,7 @@ function isText(file) {
 
 async function convertHeicToJpeg(file) {
   const heic2any = (
-    await import("/-/static-plugins/datasette_extract/heic2any-0.0.4.min.js")
+    await import({{ urls.static_plugins('datasette-extract', 'heic2any-0.0.4.min.js')|tojson }})
   ).default;
   try {
     const blob = await heic2any({

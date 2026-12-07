@@ -395,3 +395,22 @@ async def test_configured_default_model_is_preselected(path):
     assert '<option value="gpt-4.1-mini" selected>' in html
     assert html.count(" selected>") == 1
     assert '<option value="gpt-4.1">' in html
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ("/data/-/extract", "/data/foo/-/extract"))
+async def test_static_assets_respect_base_url(path):
+    ds = Datasette(settings={"base_url": "/prefix/"})
+    ds.root_enabled = True
+    db = ds.add_memory_database("data")
+    await db.execute_write("create table if not exists foo (id integer primary key)")
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    response = await ds.client.get(path, cookies=cookies)
+    assert response.status_code == 200
+    html = response.text
+    assert 'href="/prefix/-/static-plugins/datasette-extract/extract.css"' in html
+    assert (
+        'import("/prefix/-/static-plugins/datasette-extract/heic2any-0.0.4.min.js")'
+        in html
+    )
+    assert '"/-/static-plugins/' not in html
