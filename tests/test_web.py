@@ -6,6 +6,21 @@ import pytest
 from unittest.mock import AsyncMock, patch
 import urllib
 from io import BytesIO
+from llm.parts import StreamEvent
+
+
+class FakeResponse:
+    """Stands in for an llm AsyncResponse. chunks is an async iterator of
+    strings of response text, or of StreamEvent objects."""
+
+    def __init__(self, chunks):
+        self.chunks = chunks
+
+    async def astream_events(self):
+        async for chunk in self.chunks:
+            if isinstance(chunk, str):
+                chunk = StreamEvent(type="text", chunk=chunk)
+            yield chunk
 
 
 @pytest.mark.vcr(ignore_localhost=True)
@@ -59,6 +74,8 @@ async def test_extract_flow():
         "properties": {"name": {"type": "string"}, "age": {"type": "integer"}},
         "error": None,
         "done": True,
+        "status": "extracting",
+        "reasoning": "",
     }
 
 
@@ -211,9 +228,7 @@ async def test_blank_prompt_when_no_content():
 
     async def fake_prompt(prompt_text, **kwargs):
         captured_prompts.append(prompt_text)
-        mock_response = AsyncMock()
-        mock_response.__aiter__ = lambda self: aiter_empty()
-        return mock_response
+        return FakeResponse(aiter_empty())
 
     async def aiter_empty():
         return
@@ -260,9 +275,7 @@ async def test_image_upload():
 
     async def fake_prompt(prompt_text, **kwargs):
         captured_kwargs.append(kwargs)
-        mock_response = AsyncMock()
-        mock_response.__aiter__ = lambda self: aiter_empty()
-        return mock_response
+        return FakeResponse(aiter_empty())
 
     async def aiter_empty():
         return
@@ -327,9 +340,7 @@ async def test_actor_is_passed_to_datasette_llm():
         yield
 
     async def fake_prompt(prompt_text, **kwargs):
-        mock_response = AsyncMock()
-        mock_response.__aiter__ = lambda self: aiter_empty()
-        return mock_response
+        return FakeResponse(aiter_empty())
 
     from datasette_llm import LLM
 
@@ -435,9 +446,7 @@ async def test_extraction_cancelled_on_shutdown_is_recorded(tmp_path):
         await asyncio.sleep(60)
 
     async def fake_prompt(prompt_text, **kwargs):
-        mock_response = AsyncMock()
-        mock_response.__aiter__ = lambda self: never_finishes()
-        return mock_response
+        return FakeResponse(never_finishes())
 
     with patch("datasette_llm.LLM.model") as mock_model:
         wrapped = AsyncMock()
@@ -472,3 +481,114 @@ async def test_extraction_cancelled_on_shutdown_is_recorded(tmp_path):
     assert row["completed"] is not None
     assert row["num_items"] == 1
     assert [r["name"] for r in conn.execute("select name from people")] == ["Sergei"]
+
+
+@pytest.mark.asyncio
+async def test_reasoning_is_shown_while_waiting_for_rows():
+    ds = Datasette()
+    ds.root_enabled = True
+    ds.add_memory_database("data")
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    thinking = asyncio.Event()
+    carry_on = asyncio.Event()
+    prompt_kwargs = []
+
+    async def events():
+        yield StreamEvent(type="reasoning", chunk="Looking for ")
+        yield StreamEvent(type="reasoning", chunk="names and ages")
+        thinking.set()
+        await carry_on.wait()
+        yield '{"items": [{"name": "Sergei"}]}'
+
+    async def fake_prompt(prompt_text, **kwargs):
+        prompt_kwargs.append(kwargs)
+        return FakeResponse(events())
+
+    class Options:
+        model_fields = {"reasoning_summary": None}
+
+    with patch("datasette_llm.LLM.model") as mock_model:
+        wrapped = AsyncMock()
+        wrapped.prompt = fake_prompt
+        wrapped._model.Options = Options
+        wrapped._options = {}
+        mock_model.return_value = wrapped
+        post_response = await ds.client.post(
+            "/data/-/extract",
+            data={
+                "table": "people",
+                "content": "Sergei is 4",
+                "name_0": "name",
+                "type_0": "string",
+                "model": "gpt-4.1-mini",
+            },
+            cookies=cookies,
+        )
+        assert post_response.status_code == 302
+        progress_url = post_response.headers["location"] + ".json"
+        await asyncio.wait_for(thinking.wait(), timeout=5)
+        progress = (await ds.client.get(progress_url, cookies=cookies)).json()
+        assert progress["status"] == "thinking"
+        assert progress["reasoning"] == "Looking for names and ages"
+        assert progress["items"] == []
+        carry_on.set()
+        for _ in range(50):
+            progress = (await ds.client.get(progress_url, cookies=cookies)).json()
+            if progress["done"]:
+                break
+            await asyncio.sleep(0.05)
+    assert progress["done"] is True
+    assert progress["error"] is None
+    assert progress["status"] == "extracting"
+    assert progress["items"] == [{"name": "Sergei"}]
+    # The model has a reasoning_summary option, so it was asked for one
+    assert prompt_kwargs[0]["reasoning_summary"] == "auto"
+
+
+@pytest.mark.asyncio
+async def test_retries_without_reasoning_summary_if_model_refuses_it():
+    ds = Datasette()
+    ds.root_enabled = True
+    ds.add_memory_database("data")
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    prompt_kwargs = []
+
+    async def events():
+        yield '{"items": [{"name": "Sergei"}]}'
+
+    async def fake_prompt(prompt_text, **kwargs):
+        prompt_kwargs.append(kwargs)
+        if "reasoning_summary" in kwargs:
+            raise Exception("Reasoning summaries are not available")
+        return FakeResponse(events())
+
+    class Options:
+        model_fields = {"reasoning_summary": None}
+
+    with patch("datasette_llm.LLM.model") as mock_model:
+        wrapped = AsyncMock()
+        wrapped.prompt = fake_prompt
+        wrapped._model.Options = Options
+        wrapped._options = {}
+        mock_model.return_value = wrapped
+        post_response = await ds.client.post(
+            "/data/-/extract",
+            data={
+                "table": "people",
+                "content": "Sergei is 4",
+                "name_0": "name",
+                "type_0": "string",
+                "model": "gpt-4.1-mini",
+            },
+            cookies=cookies,
+        )
+        progress_url = post_response.headers["location"] + ".json"
+        for _ in range(50):
+            progress = (await ds.client.get(progress_url, cookies=cookies)).json()
+            if progress.get("done"):
+                break
+            await asyncio.sleep(0.05)
+    assert progress["error"] is None
+    assert progress["items"] == [{"name": "Sergei"}]
+    assert [("reasoning_summary" in k) for k in prompt_kwargs] == [True, False]
+
