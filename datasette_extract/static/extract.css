@@ -155,3 +155,51 @@ form.extract-form .extract-drop-zone label.extract-drop-zone-text {
         animation: none;
     }
 }
+
+/* Progress page: what the model is doing, and its reasoning while it
+   has not produced any rows yet */
+.extract-status {
+    margin: 0.5em 0 1em;
+    font-weight: bold;
+}
+.extract-reasoning {
+    max-width: 50rem;
+    margin-bottom: 1em;
+    border: 1px solid #d8e6f5;
+    border-radius: 8px;
+    background: #fbfcfe;
+}
+.extract-reasoning[hidden] {
+    display: none;
+}
+.extract-reasoning summary {
+    padding: 8px 12px;
+    color: #5b6472;
+    font-size: 0.9rem;
+    cursor: pointer;
+}
+.extract-reasoning-text {
+    max-height: 16rem;
+    overflow-y: auto;
+    padding: 0 12px 12px;
+    color: #3f4652;
+    font-size: 0.9rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.extract-error {
+    color: #a12222;
+    font-weight: bold;
+}
+/* Datasette gives .table-wrapper a display of its own, which would
+   otherwise show the empty table before the first row arrives */
+.table-wrapper[hidden],
+.extract-error[hidden],
+.extract-finished[hidden] {
+    display: none;
+}
+.extract-finished {
+    margin-top: 1em;
+    font-weight: bold;
+}

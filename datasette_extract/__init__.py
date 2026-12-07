@@ -324,6 +324,11 @@ async def extract_table_task(
         "properties": properties,
         "error": None,
         "done": False,
+        # "waiting" for the model, then "thinking" if it reasons before it
+        # answers, then "extracting" once rows start to arrive
+        "status": "waiting",
+        # Reasoning text from the model, where it shares any
+        "reasoning": "",
     }
     datasette._extract_tasks[task_id] = task_info
 
@@ -429,20 +434,40 @@ async def extract_table_task(
             "required": ["items"],
         }
 
-        async for chunk in await model.prompt(prompt, **kwargs):
-            if chunk:
-                coro.send(chunk.encode("utf-8"))
-                if events:
-                    # Any we have not seen yet?
-                    unseen_events = [
-                        e for e in events if json.dumps(e) not in seen_events
-                    ]
-                    if unseen_events:
-                        for event in unseen_events:
-                            event = remove_null_bytes(event)
-                            seen_events.add(json.dumps(event))
-                            items.append(event)
-                            await db.execute_write_fn(make_row_writer(event))
+        # Models that reason before they answer can take a while to produce
+        # their first row, so show their reasoning in the meantime. If a
+        # model turns down the request for it, try again without.
+        reasoning_options = _reasoning_options(model)
+        attempts = [reasoning_options, {}] if reasoning_options else [{}]
+        for attempt, extra_options in enumerate(attempts):
+            started = False
+            try:
+                response = await model.prompt(prompt, **kwargs, **extra_options)
+                async for event in response.astream_events():
+                    started = True
+                    if event.type == "reasoning":
+                        if task_info["status"] == "waiting":
+                            task_info["status"] = "thinking"
+                        task_info["reasoning"] += event.chunk or ""
+                        continue
+                    if event.type != "text" or not event.chunk:
+                        continue
+                    task_info["status"] = "extracting"
+                    coro.send(event.chunk.encode("utf-8"))
+                    if events:
+                        # Any we have not seen yet?
+                        unseen_events = [
+                            e for e in events if json.dumps(e) not in seen_events
+                        ]
+                        for item in unseen_events:
+                            item = remove_null_bytes(item)
+                            seen_events.add(json.dumps(item))
+                            items.append(item)
+                            await db.execute_write_fn(make_row_writer(item))
+                break
+            except Exception:
+                if started or attempt == len(attempts) - 1:
+                    raise
 
     except asyncio.CancelledError:
         # Datasette is shutting down, or the task was cancelled. The
@@ -583,6 +608,22 @@ async def _get_available_models(datasette, actor=None):
         available_models.append(model)
 
     return available_models
+
+
+def _reasoning_options(model):
+    """
+    Options that ask a model to share a summary of its reasoning, for a
+    model that has such an option and no setting for it in the
+    datasette-llm configuration. An empty dictionary otherwise.
+    """
+    options_class = getattr(getattr(model, "_model", None), "Options", None)
+    fields = getattr(options_class, "model_fields", None)
+    if not isinstance(fields, dict) or "reasoning_summary" not in fields:
+        return {}
+    configured = getattr(model, "_options", None)
+    if isinstance(configured, dict) and "reasoning_summary" in configured:
+        return {}
+    return {"reasoning_summary": "auto"}
 
 
 async def _get_default_model_id(datasette, actor, models):
