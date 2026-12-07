@@ -95,7 +95,6 @@
     {# Moved h1 inside form to be styled by .extract-form h1 #}
     <h1>Extract data to create a new table in {{ database }}</h1>
     <div class="form-group">
-      <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
       <label for="table">Table name:</label>
       <input type="text" name="table" id="table" value="" placeholder="Enter a new table name">
     </div>

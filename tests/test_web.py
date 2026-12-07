@@ -18,15 +18,12 @@ async def test_extract_flow():
     response = await ds.client.get("/data/-/extract", cookies=cookies)
     assert response.status_code == 200
     assert "<h1>Extract data to create a new table in data</h1>" in response.text
-    csrftoken = response.cookies["ds_csrftoken"]
-    cookies["ds_csrftoken"] = csrftoken
     # Now submit a POST, then wait 30s
     post_response = await ds.client.post(
         "/data/-/extract",
         data={
             "table": "ages",
             "content": "Sergei is 4, Cynthia is 7",
-            "csrftoken": csrftoken,
             "name_0": "name",
             "type_0": "string",
             "name_1": "age",
@@ -208,8 +205,6 @@ async def test_blank_prompt_when_no_content():
     ds.add_memory_database("data")
     cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
     response = await ds.client.get("/data/-/extract", cookies=cookies)
-    csrftoken = response.cookies["ds_csrftoken"]
-    cookies["ds_csrftoken"] = csrftoken
 
     captured_prompts = []
     original_prompt = None
@@ -234,7 +229,6 @@ async def test_blank_prompt_when_no_content():
             data={
                 "table": "test_table",
                 "content": "",
-                "csrftoken": csrftoken,
                 "name_0": "name",
                 "type_0": "string",
                 "instructions": "Extract names",
@@ -258,8 +252,6 @@ async def test_image_upload():
     ds.add_memory_database("data")
     cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
     response = await ds.client.get("/data/-/extract", cookies=cookies)
-    csrftoken = response.cookies["ds_csrftoken"]
-    cookies["ds_csrftoken"] = csrftoken
 
     # Create a minimal JPEG-like file
     fake_image = BytesIO(b"\xff\xd8\xff\xe0" + b"\x00" * 100)
@@ -286,7 +278,6 @@ async def test_image_upload():
             data={
                 "table": "test_table",
                 "content": "",
-                "csrftoken": csrftoken,
                 "name_0": "name",
                 "type_0": "string",
                 "model": "gpt-4.1-mini",
