@@ -6,6 +6,21 @@ import pytest
 from unittest.mock import AsyncMock, patch
 import urllib
 from io import BytesIO
+from llm.parts import StreamEvent
+
+
+class FakeResponse:
+    """Stands in for an llm AsyncResponse. chunks is an async iterator of
+    strings of response text, or of StreamEvent objects."""
+
+    def __init__(self, chunks):
+        self.chunks = chunks
+
+    async def astream_events(self):
+        async for chunk in self.chunks:
+            if isinstance(chunk, str):
+                chunk = StreamEvent(type="text", chunk=chunk)
+            yield chunk
 
 
 @pytest.mark.vcr(ignore_localhost=True)
@@ -18,15 +33,12 @@ async def test_extract_flow():
     response = await ds.client.get("/data/-/extract", cookies=cookies)
     assert response.status_code == 200
     assert "<h1>Extract data to create a new table in data</h1>" in response.text
-    csrftoken = response.cookies["ds_csrftoken"]
-    cookies["ds_csrftoken"] = csrftoken
     # Now submit a POST, then wait 30s
     post_response = await ds.client.post(
         "/data/-/extract",
         data={
             "table": "ages",
             "content": "Sergei is 4, Cynthia is 7",
-            "csrftoken": csrftoken,
             "name_0": "name",
             "type_0": "string",
             "name_1": "age",
@@ -62,6 +74,8 @@ async def test_extract_flow():
         "properties": {"name": {"type": "string"}, "age": {"type": "integer"}},
         "error": None,
         "done": True,
+        "status": "extracting",
+        "reasoning": "",
     }
 
 
@@ -208,17 +222,13 @@ async def test_blank_prompt_when_no_content():
     ds.add_memory_database("data")
     cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
     response = await ds.client.get("/data/-/extract", cookies=cookies)
-    csrftoken = response.cookies["ds_csrftoken"]
-    cookies["ds_csrftoken"] = csrftoken
 
     captured_prompts = []
     original_prompt = None
 
     async def fake_prompt(prompt_text, **kwargs):
         captured_prompts.append(prompt_text)
-        mock_response = AsyncMock()
-        mock_response.__aiter__ = lambda self: aiter_empty()
-        return mock_response
+        return FakeResponse(aiter_empty())
 
     async def aiter_empty():
         return
@@ -234,7 +244,6 @@ async def test_blank_prompt_when_no_content():
             data={
                 "table": "test_table",
                 "content": "",
-                "csrftoken": csrftoken,
                 "name_0": "name",
                 "type_0": "string",
                 "instructions": "Extract names",
@@ -258,8 +267,6 @@ async def test_image_upload():
     ds.add_memory_database("data")
     cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
     response = await ds.client.get("/data/-/extract", cookies=cookies)
-    csrftoken = response.cookies["ds_csrftoken"]
-    cookies["ds_csrftoken"] = csrftoken
 
     # Create a minimal JPEG-like file
     fake_image = BytesIO(b"\xff\xd8\xff\xe0" + b"\x00" * 100)
@@ -268,9 +275,7 @@ async def test_image_upload():
 
     async def fake_prompt(prompt_text, **kwargs):
         captured_kwargs.append(kwargs)
-        mock_response = AsyncMock()
-        mock_response.__aiter__ = lambda self: aiter_empty()
-        return mock_response
+        return FakeResponse(aiter_empty())
 
     async def aiter_empty():
         return
@@ -286,7 +291,6 @@ async def test_image_upload():
             data={
                 "table": "test_table",
                 "content": "",
-                "csrftoken": csrftoken,
                 "name_0": "name",
                 "type_0": "string",
                 "model": "gpt-4.1-mini",
@@ -303,3 +307,362 @@ async def test_image_upload():
     # Should have received an attachment
     assert len(captured_kwargs) == 1
     assert "attachments" in captured_kwargs[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ("/data/-/extract", "/data/foo/-/extract"))
+async def test_forms_have_drop_zone(path):
+    ds = Datasette()
+    ds.root_enabled = True
+    db = ds.add_memory_database("data")
+    await db.execute_write("create table if not exists foo (id integer primary key)")
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    response = await ds.client.get(path, cookies=cookies)
+    assert response.status_code == 200
+    html = response.text
+    assert 'id="extract-drop-zone"' in html
+    # Still a working file input without JavaScript
+    assert '<input type="file" id="id_image" name="image">' in html
+    assert 'enctype="multipart/form-data"' in html
+    assert "extract-page-drop" in html
+
+
+@pytest.mark.asyncio
+async def test_actor_is_passed_to_datasette_llm():
+    """Listing and resolving models is done as the signed-in actor."""
+    ds = Datasette()
+    ds.root_enabled = True
+    ds.add_memory_database("data")
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+
+    async def aiter_empty():
+        return
+        yield
+
+    async def fake_prompt(prompt_text, **kwargs):
+        return FakeResponse(aiter_empty())
+
+    from datasette_llm import LLM
+
+    original_models = LLM.models
+    models_actors = []
+
+    async def spy_models(self, actor=None, purpose=None):
+        models_actors.append(actor)
+        return await original_models(self, actor=actor, purpose=purpose)
+
+    with patch("datasette_llm.LLM.models", spy_models):
+        response = await ds.client.get("/data/-/extract", cookies=cookies)
+    assert response.status_code == 200
+    assert models_actors and all(
+        actor and actor["id"] == "root" for actor in models_actors
+    )
+
+    with patch("datasette_llm.LLM.model") as mock_model:
+        wrapped = AsyncMock()
+        wrapped.prompt = fake_prompt
+        mock_model.return_value = wrapped
+        post_response = await ds.client.post(
+            "/data/-/extract",
+            data={
+                "table": "test_table",
+                "content": "Sergei is 4",
+                "name_0": "name",
+                "type_0": "string",
+                "model": "gpt-4.1-mini",
+            },
+            cookies=cookies,
+        )
+        assert post_response.status_code == 302
+        await asyncio.sleep(0.5)
+    assert mock_model.call_args.kwargs["actor"]["id"] == "root"
+    assert mock_model.call_args.kwargs["purpose"] == "extract"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ("/data/-/extract", "/data/foo/-/extract"))
+async def test_configured_default_model_is_preselected(path):
+    ds = Datasette(
+        config={
+            "plugins": {
+                "datasette-llm": {
+                    "purposes": {
+                        "extract": {
+                            "model": "gpt-4.1-mini",
+                            "models": ["gpt-4.1", "gpt-4.1-mini"],
+                        }
+                    }
+                }
+            }
+        }
+    )
+    ds.root_enabled = True
+    db = ds.add_memory_database("data")
+    await db.execute_write("create table if not exists foo (id integer primary key)")
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    response = await ds.client.get(path, cookies=cookies)
+    assert response.status_code == 200
+    html = response.text
+    assert '<option value="gpt-4.1-mini" selected>' in html
+    assert html.count(" selected>") == 1
+    assert '<option value="gpt-4.1">' in html
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ("/data/-/extract", "/data/foo/-/extract"))
+async def test_static_assets_respect_base_url(path):
+    ds = Datasette(settings={"base_url": "/prefix/"})
+    ds.root_enabled = True
+    db = ds.add_memory_database("data")
+    await db.execute_write("create table if not exists foo (id integer primary key)")
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    response = await ds.client.get(path, cookies=cookies)
+    assert response.status_code == 200
+    html = response.text
+    assert 'href="/prefix/-/static-plugins/datasette-extract/extract.css"' in html
+    assert (
+        'import("/prefix/-/static-plugins/datasette-extract/heic2any-0.0.4.min.js")'
+        in html
+    )
+    assert '"/-/static-plugins/' not in html
+
+
+@pytest.mark.asyncio
+async def test_extraction_cancelled_on_shutdown_is_recorded(tmp_path):
+    """An extraction still running at shutdown is cancelled by Datasette
+    and its row in _datasette_extract says so."""
+    import sqlite3
+
+    db_path = str(tmp_path / "data.db")
+    sqlite3.connect(db_path).execute("vacuum")
+    ds = Datasette([db_path])
+    ds.root_enabled = True
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    started = asyncio.Event()
+
+    async def never_finishes():
+        yield '{"items": [{"name": "Sergei"}'
+        started.set()
+        await asyncio.sleep(60)
+
+    async def fake_prompt(prompt_text, **kwargs):
+        return FakeResponse(never_finishes())
+
+    with patch("datasette_llm.LLM.model") as mock_model:
+        wrapped = AsyncMock()
+        wrapped.prompt = fake_prompt
+        mock_model.return_value = wrapped
+        post_response = await ds.client.post(
+            "/data/-/extract",
+            data={
+                "table": "people",
+                "content": "Sergei is 4",
+                "name_0": "name",
+                "type_0": "string",
+                "model": "gpt-4.1-mini",
+            },
+            cookies=cookies,
+        )
+        assert post_response.status_code == 302
+        await asyncio.wait_for(started.wait(), timeout=5)
+        task_id = post_response.headers["location"].split("/")[-1]
+        progress = await ds.client.get(
+            "/-/extract/progress/{}.json".format(task_id), cookies=cookies
+        )
+        assert progress.json()["done"] is False
+        await ds.invoke_shutdown()
+
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    row = conn.execute(
+        "select * from _datasette_extract where id = ?", [task_id]
+    ).fetchone()
+    assert row["error"] == "Cancelled"
+    assert row["completed"] is not None
+    assert row["num_items"] == 1
+    assert [r["name"] for r in conn.execute("select name from people")] == ["Sergei"]
+
+
+@pytest.mark.asyncio
+async def test_reasoning_is_shown_while_waiting_for_rows():
+    ds = Datasette()
+    ds.root_enabled = True
+    ds.add_memory_database("data")
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    thinking = asyncio.Event()
+    carry_on = asyncio.Event()
+    prompt_kwargs = []
+
+    async def events():
+        yield StreamEvent(type="reasoning", chunk="Looking for ")
+        yield StreamEvent(type="reasoning", chunk="names and ages")
+        thinking.set()
+        await carry_on.wait()
+        yield '{"items": [{"name": "Sergei"}]}'
+
+    async def fake_prompt(prompt_text, **kwargs):
+        prompt_kwargs.append(kwargs)
+        return FakeResponse(events())
+
+    with patch("datasette_llm.LLM.model") as mock_model:
+        wrapped = AsyncMock()
+        wrapped.prompt = fake_prompt
+        mock_model.return_value = wrapped
+        post_response = await ds.client.post(
+            "/data/-/extract",
+            data={
+                "table": "people",
+                "content": "Sergei is 4",
+                "name_0": "name",
+                "type_0": "string",
+                "model": "gpt-4.1-mini",
+            },
+            cookies=cookies,
+        )
+        assert post_response.status_code == 302
+        progress_url = post_response.headers["location"] + ".json"
+        await asyncio.wait_for(thinking.wait(), timeout=5)
+        progress = (await ds.client.get(progress_url, cookies=cookies)).json()
+        assert progress["status"] == "thinking"
+        assert progress["reasoning"] == "Looking for names and ages"
+        assert progress["items"] == []
+        carry_on.set()
+        for _ in range(50):
+            progress = (await ds.client.get(progress_url, cookies=cookies)).json()
+            if progress["done"]:
+                break
+            await asyncio.sleep(0.05)
+    assert progress["done"] is True
+    assert progress["error"] is None
+    assert progress["status"] == "extracting"
+    assert progress["items"] == [{"name": "Sergei"}]
+    # Nothing is added to the prompt to ask for reasoning
+    assert "reasoning_summary" not in prompt_kwargs[0]
+
+
+async def _extract(ds, cookies, items_json, columns):
+    """Run an extraction into data/people with a fake model, and wait for it."""
+
+    async def events():
+        yield items_json
+
+    async def fake_prompt(prompt_text, **kwargs):
+        return FakeResponse(events())
+
+    data = {"table": "people", "content": "Sergei is 4", "model": "gpt-4.1-mini"}
+    for i, (name, type_) in enumerate(columns):
+        data[f"name_{i}"] = name
+        data[f"type_{i}"] = type_
+    with patch("datasette_llm.LLM.model") as mock_model:
+        wrapped = AsyncMock()
+        wrapped.prompt = fake_prompt
+        mock_model.return_value = wrapped
+        post_response = await ds.client.post(
+            "/data/-/extract", data=data, cookies=cookies
+        )
+        assert post_response.status_code == 302
+        progress_url = post_response.headers["location"] + ".json"
+        for _ in range(50):
+            progress = (await ds.client.get(progress_url, cookies=cookies)).json()
+            if progress.get("done"):
+                break
+            await asyncio.sleep(0.05)
+    return progress
+
+
+async def _columns(db):
+    "(name, type, is primary key) for each column of the people table"
+    return [
+        (row["name"], row["type"], row["pk"])
+        for row in (await db.execute("pragma table_info(people)")).rows
+    ]
+
+
+@pytest.mark.asyncio
+async def test_new_table_has_id_integer_primary_key():
+    ds = Datasette()
+    ds.root_enabled = True
+    db = ds.add_memory_database("data")
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    progress = await _extract(
+        ds,
+        cookies,
+        '{"items": [{"name": "Sergei", "age": 4, "weight": null},'
+        ' {"name": "Cynthia", "age": 7, "weight": 3.5}]}',
+        [("name", "string"), ("age", "integer"), ("weight", "number")],
+    )
+    assert progress["error"] is None
+    columns = await _columns(db)
+    assert columns[:3] == [
+        ("id", "INTEGER", 1),
+        ("name", "TEXT", 0),
+        ("age", "INTEGER", 0),
+    ]
+    # sqlite-utils has called this type both FLOAT and REAL
+    assert columns[3] in (("weight", "REAL", 0), ("weight", "FLOAT", 0))
+    rows = [dict(r) for r in (await db.execute("select * from people")).rows]
+    assert rows == [
+        {"id": 1, "name": "Sergei", "age": 4, "weight": None},
+        {"id": 2, "name": "Cynthia", "age": 7, "weight": 3.5},
+    ]
+
+    # The id column is not offered for extraction into that table, and is
+    # left out when its columns are duplicated to a new table
+    response = await ds.client.get("/data/people/-/extract", cookies=cookies)
+    assert response.status_code == 200
+    assert '<input type="checkbox" name="use_id" id="use_id">' in response.text
+    assert (
+        '<input type="checkbox" checked="checked" name="use_name" id="use_name">'
+        in response.text
+    )
+    fields_raw = response.text.split('><a href="/data/-/extract?_fields=')[1].split(
+        '"'
+    )[0]
+    fields = json.loads(urllib.parse.unquote_plus(fields_raw))
+    assert [field["name"] for field in fields] == ["name", "age", "weight"]
+    assert [field["index"] for field in fields] == [0, 1, 2]
+
+
+@pytest.mark.asyncio
+async def test_extracted_id_column_is_not_the_primary_key():
+    # The model repeats an id here. That must not break the import.
+    ds = Datasette()
+    ds.root_enabled = True
+    db = ds.add_memory_database("data")
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    progress = await _extract(
+        ds,
+        cookies,
+        '{"items": [{"id": "a1", "name": "Sergei"}, {"id": "a1", "name": "Cynthia"}]}',
+        [("id", "string"), ("name", "string")],
+    )
+    assert progress["error"] is None
+    assert await _columns(db) == [
+        ("_id", "INTEGER", 1),
+        ("id", "TEXT", 0),
+        ("name", "TEXT", 0),
+    ]
+    rows = [dict(r) for r in (await db.execute("select * from people")).rows]
+    assert rows == [
+        {"_id": 1, "id": "a1", "name": "Sergei"},
+        {"_id": 2, "id": "a1", "name": "Cynthia"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_rows_added_to_existing_rowid_table():
+    ds = Datasette()
+    ds.root_enabled = True
+    db = ds.add_memory_database("data")
+    await db.execute_write("create table people (name text)")
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    progress = await _extract(
+        ds, cookies, '{"items": [{"name": "Sergei"}]}', [("name", "string")]
+    )
+    assert progress["error"] is None
+    assert (
+        await db.execute("select sql from sqlite_master where name = 'people'")
+    ).first()[0] == "CREATE TABLE people (name text)"
+    assert [r["name"] for r in (await db.execute("select name from people")).rows] == [
+        "Sergei"
+    ]

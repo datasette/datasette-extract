@@ -2,6 +2,204 @@ form.extract-form label {
     width: auto;
     padding-top: 0.3em;
 }
-textarea.drag-over {
-    background-color: pink;
+
+/* Drop zone above the "Or paste data here" textarea, see
+   _extract_drop_zone.html and _extract_drop_handler.html */
+.extract-drop-zone {
+    box-sizing: border-box;
+    min-height: 5.5rem;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 8px;
+    margin-bottom: 20px;
+    padding: 14px 16px;
+    border: 2px dashed #a9c3ea;
+    border-radius: 8px;
+    background: #fbfcfe;
+    text-align: center;
+    transition: border-color 0.12s, background-color 0.12s;
+}
+.extract-drop-zone.is-drop-target {
+    border-color: #1a56db;
+    background: #dcebff;
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+}
+.extract-drop-zone p {
+    margin: 0;
+}
+.extract-drop-zone-main {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    font-size: 0.95rem;
+}
+.extract-drop-zone-icon {
+    flex: none;
+    color: #1a56db;
+}
+form.extract-form .extract-drop-zone label.extract-drop-zone-text {
+    display: inline;
+    margin: 0;
+    padding: 0;
+    font-weight: normal;
+}
+.extract-drop-zone button {
+    padding: 6px 12px;
+    border: 1px solid #c3cfe0;
+    border-radius: 6px;
+    background: #fff;
+    color: #1a56db;
+    font: inherit;
+    font-size: 0.9rem;
+    cursor: pointer;
+}
+.extract-drop-zone button:hover {
+    background: #eef4ff;
+}
+/* With JavaScript the "Open a file" button stands in for the input */
+.extract-drop-zone.is-enhanced input[type="file"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+.extract-drop-zone-file {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    font-weight: bold;
+    overflow-wrap: anywhere;
+}
+.extract-drop-zone-file[hidden],
+.extract-drop-zone-note[hidden],
+.extract-drop-zone-tip[hidden] {
+    display: none;
+}
+.extract-drop-zone-note,
+.extract-drop-zone-tip {
+    color: #5b6472;
+    font-size: 0.82rem;
+}
+.extract-drop-zone-note.is-error {
+    color: #a12222;
+}
+/* Too narrow to drag a file onto the page */
+@media (max-width: 576px) {
+    .extract-drop-zone-tip {
+        display: none;
+    }
+}
+
+/* Shown while a file is dragged over the page. Dropping it anywhere
+   adds it to the form. */
+.extract-page-drop {
+    position: fixed;
+    inset: 0;
+    z-index: 20001;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    background: rgba(238, 246, 255, 0.92);
+    animation: extract-page-drop-fade-in 0.12s ease-out;
+}
+.extract-page-drop[hidden] {
+    display: none;
+}
+/* The overlay is the only drop target, so moving over its contents
+   does not count as leaving it */
+.extract-page-drop * {
+    pointer-events: none;
+}
+.extract-page-drop-panel {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 2rem;
+    border: 3px dashed #1a56db;
+    border-radius: 1rem;
+    text-align: center;
+    color: #0f0f0f;
+}
+.extract-page-drop-title {
+    margin: 0;
+    font-size: 1.6rem;
+    font-weight: 700;
+    color: #1a56db;
+}
+.extract-page-drop-text {
+    margin: 0;
+    max-width: 32rem;
+    font-size: 1.05rem;
+    line-height: 1.5;
+}
+@keyframes extract-page-drop-fade-in {
+    from {
+        opacity: 0;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .extract-page-drop {
+        animation: none;
+    }
+}
+
+/* Progress page: what the model is doing, and its reasoning while it
+   has not produced any rows yet */
+.extract-status {
+    margin: 0.5em 0 1em;
+    font-weight: bold;
+}
+.extract-reasoning {
+    max-width: 50rem;
+    margin-bottom: 1em;
+    border: 1px solid #d8e6f5;
+    border-radius: 8px;
+    background: #fbfcfe;
+}
+.extract-reasoning[hidden] {
+    display: none;
+}
+.extract-reasoning summary {
+    padding: 8px 12px;
+    color: #5b6472;
+    font-size: 0.9rem;
+    cursor: pointer;
+}
+.extract-reasoning-text {
+    max-height: 16rem;
+    overflow-y: auto;
+    padding: 0 12px 12px;
+    color: #3f4652;
+    font-size: 0.9rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.extract-error {
+    color: #a12222;
+    font-weight: bold;
+}
+/* Datasette gives .table-wrapper a display of its own, which would
+   otherwise show the empty table before the first row arrives */
+.table-wrapper[hidden],
+.extract-error[hidden],
+.extract-finished[hidden] {
+    display: none;
+}
+.extract-finished {
+    margin-top: 1em;
+    font-weight: bold;
 }

@@ -3,7 +3,7 @@
 {% block title %}Extract data and create a new table{% endblock %}
 
 {% block extra_head %}
-<link type="text/css" rel="stylesheet" href="/-/static-plugins/datasette-extract/extract.css">
+<link type="text/css" rel="stylesheet" href="{{ urls.static_plugins('datasette-extract', 'extract.css') }}">
 {% include "_extract_base_styles.html" %}
 <style>
   /* Specific styles for create_table form */
@@ -95,7 +95,6 @@
     {# Moved h1 inside form to be styled by .extract-form h1 #}
     <h1>Extract data to create a new table in {{ database }}</h1>
     <div class="form-group">
-      <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
       <label for="table">Table name:</label>
       <input type="text" name="table" id="table" value="" placeholder="Enter a new table name">
     </div>
@@ -104,7 +103,7 @@
       <label for="model">Model:</label>
       <select name="model" id="model">
         {% for model in models %}
-          <option value="{{ model.id }}">{{ model.name }}</option>
+          <option value="{{ model.id }}"{% if model.id == default_model %} selected{% endif %}>{{ model.name }}</option>
         {% endfor %}
       </select>
     </div>
@@ -113,7 +112,7 @@
     {% endif %}
 
     <div class="column-container">
-      <h3 class="column-header">Define Columns</h3>
+      <h3 class="column-header">Define columns</h3>
       <div id="fields-container">
       {% for field in fields %}
         <div class="field-row">
@@ -141,19 +140,16 @@
       </div>
     </div>
 
-    <h3 class="section-title">Enter Your Data</h3>
-    <div class="form-group">
-      <label for="id_content">Paste data here, or drag and drop text files:</label>
-      <textarea name="content" id="id_content" placeholder="Paste content here"></textarea> {# Height set via CSS rule #}
-    </div>
+    <h3 class="section-title">Enter your data</h3>
+    {% include "_extract_drop_zone.html" %}
 
     <div id="processing_message"> {# style="display: none;" handled by CSS #}
       <strong>Processing...</strong> This may take a moment.
     </div>
 
-    <div class="form-group file-upload"> {# Using standard file-upload class #}
-      <label>Or upload an image or PDF:</label>
-      <input type="file" id="id_image" name="image">
+    <div class="form-group">
+      <label for="id_content">Or paste data here:</label>
+      <textarea name="content" id="id_content" placeholder="Paste content here"></textarea> {# Height set via CSS rule #}
     </div>
 
     <div class="form-group"> {# Added form-group wrapper for consistency #}

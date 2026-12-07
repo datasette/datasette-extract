@@ -3,7 +3,7 @@
 {% block title %}Extract{% endblock %}
 
 {% block extra_head %}
-<link type="text/css" rel="stylesheet" href="/-/static-plugins/datasette-extract/extract.css">
+<link type="text/css" rel="stylesheet" href="{{ urls.static_plugins('datasette-extract', 'extract.css') }}">
 {% include "_extract_base_styles.html" %}
 <style>
 /* Specific styles for extract_to_table form */
@@ -42,7 +42,6 @@ table.formgrid td label {
 <div class="extract-container">
   <form action="{{ request.path }}" method="POST" class="extract-form" enctype="multipart/form-data">
     <h1>Extract data into {{ database }} / {{ table }}</h1>
-    <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
 
     <p>Select columns to populate with extracted data:</p>
     <table class="formgrid">
@@ -66,7 +65,7 @@ table.formgrid td label {
       <label for="model">Model:</label>
       <select name="model" id="model">
         {% for model in models %}
-          <option value="{{ model.id }}">{{ model.name }}</option>
+          <option value="{{ model.id }}"{% if model.id == default_model %} selected{% endif %}>{{ model.name }}</option>
         {% endfor %}
       </select>
     </div>
@@ -79,18 +78,15 @@ table.formgrid td label {
       {% endif %}
     {% endif %}
 
-    <div class="form-group">
-      <label for="id_content">Paste data here, or drag and drop text or PDF files:</label>
-      <textarea name="content" id="id_content" placeholder="Paste content here"></textarea> {# Height set via CSS rule #}
-    </div>
+    {% include "_extract_drop_zone.html" %}
 
     <div id="processing_message"> {# Use standard div, display:none handled by CSS #}
         <strong>Processing...</strong> This may take a moment.
     </div>
 
-    <div class="form-group file-upload"> {# Use standard file-upload structure #}
-      <label>Or upload an image:</label>
-      <input type="file" id="id_image" name="image">
+    <div class="form-group">
+      <label for="id_content">Or paste data here:</label>
+      <textarea name="content" id="id_content" placeholder="Paste content here"></textarea> {# Height set via CSS rule #}
     </div>
 
 

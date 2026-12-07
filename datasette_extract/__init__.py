@@ -1,4 +1,5 @@
 import asyncio
+import functools
 from datasette import hookimpl, Response, NotFound, Forbidden
 from datasette.permissions import Action
 from datasette.resources import DatabaseResource, TableResource
@@ -133,10 +134,11 @@ async def extract_create_table(datasette, request):
         fields = [{"index": i} for i in range(10)]
 
     # Get available models (those with configured API keys)
-    available_model_objs = await _get_available_models(datasette)
+    available_model_objs = await _get_available_models(datasette, request.actor)
     models = [
         {"id": model.model_id, "name": str(model)} for model in available_model_objs
     ]
+    default_model = await _get_default_model_id(datasette, request.actor, models)
 
     return Response.html(
         await datasette.render_template(
@@ -145,6 +147,7 @@ async def extract_create_table(datasette, request):
                 "database": database,
                 "fields": fields,
                 "models": models,
+                "default_model": default_model,
             },
             request=request,
         )
@@ -168,6 +171,10 @@ async def extract_to_table(datasette, request):
         raise NotFound("Table '{}' does not exist".format(table))
 
     schema = await db.execute_fn(lambda conn: Database(conn)[table].columns_dict)
+    pks = await db.execute_fn(lambda conn: Database(conn)[table].pks)
+    # An integer primary key that SQLite fills in itself, such as the id
+    # column of a table this plugin created. Not something to extract.
+    auto_pk = pks[0] if len(pks) == 1 and schema.get(pks[0]) is int else None
 
     if request.method == "POST":
         post_vars = await request.form(files=True)
@@ -230,7 +237,7 @@ async def extract_to_table(datasette, request):
         ]
 
     columns = [
-        {"name": name, "type": value, "hint": "", "checked": True}
+        {"name": name, "type": value, "hint": "", "checked": name != auto_pk}
         for name, value in schema.items()
     ]
 
@@ -260,7 +267,12 @@ async def extract_to_table(datasette, request):
                             "type": col["type"].__name__,
                             "hint": col["hint"],
                         }
-                        for i, col in enumerate(columns)
+                        for i, col in enumerate(
+                            # The new table gets an id column of its own
+                            col
+                            for col in columns
+                            if col["name"] != auto_pk
+                        )
                     ]
                 )
             }
@@ -268,10 +280,11 @@ async def extract_to_table(datasette, request):
     )
 
     # Get available models (those with configured API keys)
-    available_model_objs = await _get_available_models(datasette)
+    available_model_objs = await _get_available_models(datasette, request.actor)
     models = [
         {"id": model.model_id, "name": str(model)} for model in available_model_objs
     ]
+    default_model = await _get_default_model_id(datasette, request.actor, models)
 
     return Response.html(
         await datasette.render_template(
@@ -285,6 +298,7 @@ async def extract_to_table(datasette, request):
                 "duplicate_url": duplicate_url,
                 "previous_runs": previous_runs,
                 "models": models,
+                "default_model": default_model,
             },
             request=request,
         )
@@ -301,6 +315,7 @@ async def extract_table_task(
     content,
     image,
     task_id,
+    actor=None,
 ):
     # This task runs in the background and writes to the table as it extracts rows
     events = ijson.sendable_list()
@@ -318,6 +333,11 @@ async def extract_table_task(
         "properties": properties,
         "error": None,
         "done": False,
+        # "waiting" for the model, then "thinking" if it reasons before it
+        # answers, then "extracting" once rows start to arrive
+        "status": "waiting",
+        # Reasoning text from the model, where it shares any
+        "reasoning": "",
     }
     datasette._extract_tasks[task_id] = task_info
 
@@ -383,6 +403,8 @@ async def extract_table_task(
         def _write(conn):
             with conn:
                 db = Database(conn)
+                if not db[table].exists():
+                    create_table(db, table, properties)
                 db[table].insert(row)
 
         return _write
@@ -393,7 +415,7 @@ async def extract_table_task(
     llm = LLM(datasette)
 
     try:
-        model = await llm.model(model_id, purpose=PURPOSE)
+        model = await llm.model(model_id, purpose=PURPOSE, actor=actor)
         prompt = None
         kwargs = {}
         if instructions:
@@ -423,21 +445,33 @@ async def extract_table_task(
             "required": ["items"],
         }
 
-        async for chunk in await model.prompt(prompt, **kwargs):
-            if chunk:
-                coro.send(chunk.encode("utf-8"))
-                if events:
-                    # Any we have not seen yet?
-                    unseen_events = [
-                        e for e in events if json.dumps(e) not in seen_events
-                    ]
-                    if unseen_events:
-                        for event in unseen_events:
-                            event = remove_null_bytes(event)
-                            seen_events.add(json.dumps(event))
-                            items.append(event)
-                            await db.execute_write_fn(make_row_writer(event))
+        # Models that reason before they answer can take a while to produce
+        # their first row, so show their reasoning in the meantime
+        response = await model.prompt(prompt, **kwargs)
+        async for event in response.astream_events():
+            if event.type == "reasoning":
+                if task_info["status"] == "waiting":
+                    task_info["status"] = "thinking"
+                task_info["reasoning"] += event.chunk or ""
+                continue
+            if event.type != "text" or not event.chunk:
+                continue
+            task_info["status"] = "extracting"
+            coro.send(event.chunk.encode("utf-8"))
+            if events:
+                # Any we have not seen yet?
+                unseen_events = [e for e in events if json.dumps(e) not in seen_events]
+                for item in unseen_events:
+                    item = remove_null_bytes(item)
+                    seen_events.add(json.dumps(item))
+                    items.append(item)
+                    await db.execute_write_fn(make_row_writer(item))
 
+    except asyncio.CancelledError:
+        # Datasette is shutting down, or the task was cancelled. The
+        # finally block still records how far it got.
+        task_info["error"] = error = "Cancelled"
+        raise
     except Exception as ex:
         task_info["error"] = str(ex)
         error = str(ex)
@@ -478,18 +512,22 @@ async def extract_to_table_post(
 
     task_id = str(ulid.ULID())
 
-    asyncio.create_task(
-        extract_table_task(
-            datasette,
-            model_id,
-            database,
-            table,
-            properties,
-            instructions,
-            content,
-            image,
-            task_id,
-        )
+    # Datasette keeps a reference to the task, logs it if it crashes and
+    # cancels it on shutdown
+    datasette.add_background_task(
+        functools.partial(
+            extract_table_task,
+            model_id=model_id,
+            database=database,
+            table=table,
+            properties=properties,
+            instructions=instructions,
+            content=content,
+            image=image,
+            task_id=task_id,
+            actor=request.actor,
+        ),
+        name="datasette-extract-{}".format(task_id),
     )
     return Response.redirect(
         datasette.urls.path("/-/extract/progress/{}".format(task_id))
@@ -536,6 +574,33 @@ def register_routes():
     ]
 
 
+# JSON schema types, as chosen in the form, to column types
+COLUMN_TYPES = {"string": str, "integer": int, "number": float}
+
+
+def create_table(db, table, properties):
+    """
+    Create the table that extracted rows are written to.
+
+    It gets an "id integer primary key" column. Without one SQLite
+    identifies rows by a rowid that can change when the database is
+    vacuumed, which breaks links to those rows.
+
+    The model never supplies the primary key, since a value it repeated
+    would stop the import. If one of the columns to extract is itself
+    called id it is kept as an ordinary column and the primary key is
+    called _id instead.
+    """
+    columns = {
+        name: COLUMN_TYPES.get(property.get("type"), str)
+        for name, property in properties.items()
+    }
+    pk = "id"
+    while pk in columns:
+        pk = "_" + pk
+    db[table].create({pk: int, **columns}, pk=pk)
+
+
 def get_type(type_):
     if type_ is int:
         return "integer"
@@ -545,7 +610,7 @@ def get_type(type_):
         return "string"
 
 
-async def _get_available_models(datasette):
+async def _get_available_models(datasette, actor=None):
     """
     Get list of schema-capable async models that have their API keys configured.
     Returns list of model objects.
@@ -554,7 +619,7 @@ async def _get_available_models(datasette):
     from datasette_llm import LLM
 
     llm = LLM(datasette)
-    all_models = await llm.models(purpose=PURPOSE)
+    all_models = await llm.models(actor=actor, purpose=PURPOSE)
 
     available_models = []
     for model in all_models:
@@ -570,10 +635,27 @@ async def _get_available_models(datasette):
     return available_models
 
 
+async def _get_default_model_id(datasette, actor, models):
+    """
+    The ID of the model to preselect in the form: the default that
+    datasette-llm resolves for this purpose, if it is one of the models
+    on offer. Otherwise None, and the first model in the list is used.
+    """
+    from datasette_llm import LLM
+
+    try:
+        default = await LLM(datasette).model(purpose=PURPOSE, actor=actor)
+    except Exception:
+        return None
+    if any(model["id"] == default.model_id for model in models):
+        return default.model_id
+    return None
+
+
 @hookimpl
 def database_actions(datasette, actor, database):
     async def inner():
-        available_models = await _get_available_models(datasette)
+        available_models = await _get_available_models(datasette, actor)
         if not available_models:
             return
         if not await can_extract(datasette, actor, database):
@@ -582,7 +664,7 @@ def database_actions(datasette, actor, database):
             {
                 "href": datasette.urls.database(database) + "/-/extract",
                 "label": "Create table with AI extracted data",
-                "description": "Paste in text or an image to extract structured data",
+                "description": "Paste in text, or upload an image or PDF, to extract structured data",
             }
         ]
 
@@ -592,7 +674,7 @@ def database_actions(datasette, actor, database):
 @hookimpl
 def table_actions(datasette, actor, database, table):
     async def inner():
-        available_models = await _get_available_models(datasette)
+        available_models = await _get_available_models(datasette, actor)
         if not available_models:
             return
         if not await can_extract(datasette, actor, database, table):
@@ -601,7 +683,7 @@ def table_actions(datasette, actor, database, table):
             {
                 "href": datasette.urls.table(database, table) + "/-/extract",
                 "label": "Extract data into this table with AI",
-                "description": "Paste in text or an image to extract structured data",
+                "description": "Paste in text, or upload an image or PDF, to extract structured data",
             }
         ]
 

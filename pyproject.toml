@@ -8,13 +8,14 @@ license = "Apache-2.0"
 classifiers=[
     "Framework :: Datasette"
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
-    "datasette>=1.0a26",
+    "datasette>=1.0a47",
     "sqlite-utils",
     "ijson",
     "python-ulid",
     "datasette-llm>=0.1a5",
+    "llm",
 ]
 [dependency-groups]
 dev = ["pytest", "pytest-asyncio", "pytest-recording", "llm-echo"]
