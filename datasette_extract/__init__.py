@@ -137,6 +137,7 @@ async def extract_create_table(datasette, request):
     models = [
         {"id": model.model_id, "name": str(model)} for model in available_model_objs
     ]
+    default_model = await _get_default_model_id(datasette, request.actor, models)
 
     return Response.html(
         await datasette.render_template(
@@ -145,6 +146,7 @@ async def extract_create_table(datasette, request):
                 "database": database,
                 "fields": fields,
                 "models": models,
+                "default_model": default_model,
             },
             request=request,
         )
@@ -272,6 +274,7 @@ async def extract_to_table(datasette, request):
     models = [
         {"id": model.model_id, "name": str(model)} for model in available_model_objs
     ]
+    default_model = await _get_default_model_id(datasette, request.actor, models)
 
     return Response.html(
         await datasette.render_template(
@@ -285,6 +288,7 @@ async def extract_to_table(datasette, request):
                 "duplicate_url": duplicate_url,
                 "previous_runs": previous_runs,
                 "models": models,
+                "default_model": default_model,
             },
             request=request,
         )
@@ -570,6 +574,23 @@ async def _get_available_models(datasette, actor=None):
         available_models.append(model)
 
     return available_models
+
+
+async def _get_default_model_id(datasette, actor, models):
+    """
+    The ID of the model to preselect in the form: the default that
+    datasette-llm resolves for this purpose, if it is one of the models
+    on offer. Otherwise None, and the first model in the list is used.
+    """
+    from datasette_llm import LLM
+
+    try:
+        default = await LLM(datasette).model(purpose=PURPOSE, actor=actor)
+    except Exception:
+        return None
+    if any(model["id"] == default.model_id for model in models):
+        return default.model_id
+    return None
 
 
 @hookimpl

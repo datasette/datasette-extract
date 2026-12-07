@@ -103,7 +103,7 @@
       <label for="model">Model:</label>
       <select name="model" id="model">
         {% for model in models %}
-          <option value="{{ model.id }}">{{ model.name }}</option>
+          <option value="{{ model.id }}"{% if model.id == default_model %} selected{% endif %}>{{ model.name }}</option>
         {% endfor %}
       </select>
     </div>

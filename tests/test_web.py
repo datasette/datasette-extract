@@ -366,3 +366,32 @@ async def test_actor_is_passed_to_datasette_llm():
         await asyncio.sleep(0.5)
     assert mock_model.call_args.kwargs["actor"]["id"] == "root"
     assert mock_model.call_args.kwargs["purpose"] == "extract"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ("/data/-/extract", "/data/foo/-/extract"))
+async def test_configured_default_model_is_preselected(path):
+    ds = Datasette(
+        config={
+            "plugins": {
+                "datasette-llm": {
+                    "purposes": {
+                        "extract": {
+                            "model": "gpt-4.1-mini",
+                            "models": ["gpt-4.1", "gpt-4.1-mini"],
+                        }
+                    }
+                }
+            }
+        }
+    )
+    ds.root_enabled = True
+    db = ds.add_memory_database("data")
+    await db.execute_write("create table if not exists foo (id integer primary key)")
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    response = await ds.client.get(path, cookies=cookies)
+    assert response.status_code == 200
+    html = response.text
+    assert '<option value="gpt-4.1-mini" selected>' in html
+    assert html.count(" selected>") == 1
+    assert '<option value="gpt-4.1">' in html
