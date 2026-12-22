@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+
+{% block title %}Check rows for {{ run.table }}{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ urls.static_plugins('datasette_extract', 'extract-files.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="xf xf-wide">
+  <h1>Check rows for {{ run.table }}</h1>
+  <p class="xf-muted">{% if run.new_table %}New table{% else %}Adding to a table{% endif %} in {{ run.database }}, from {{ file_count }} file{{ "" if file_count == 1 else "s" }}{% if run.model %}, read by {{ run.model }}{% endif %}.{% if run.description %} You asked for: {{ run.description }}{% endif %}</p>
+  <p id="xf-status" role="status">Loading…</p>
+  <progress id="xf-progress" max="1" value="0" aria-label="Files read"></progress>
+  <div id="xf-problems" hidden>
+    <div class="xf-row"><h2 id="xf-problems-title" style="margin: 0"></h2><button type="button" id="xf-retry-all">Retry all</button></div>
+    <ul class="xf-failed" id="xf-failed"></ul>
+  </div>
+  <p id="xf-error" class="xf-error" role="alert" hidden></p>
+  <div id="xf-review" hidden>
+    <div class="xf-row">
+      <label class="xf-check"><input type="checkbox" id="xf-all"> Tick all</label>
+      <button type="button" id="xf-untick" hidden>Untick rows with unverified quotes</button>
+      <span class="xf-muted">Select a value to edit it. Highlighted quotes were found in the file word for word.</span>
+    </div>
+    <div class="xf-tablewrap">
+      <table class="xf-table">
+        <thead><tr><th><span aria-label="Save"></span></th><th>Source</th>{% for column in run.columns %}<th>{{ column.name }}</th>{% endfor %}</tr></thead>
+        <tbody id="xf-rows"></tbody>
+      </table>
+    </div>
+    <div class="xf-savebar xf-row" id="xf-savebar">
+      <button type="button" class="xf-primary" id="xf-save" disabled>Save rows</button>
+      <label class="xf-check"><input type="checkbox" id="xf-sources" checked> Include source columns: file, page, link and quote</label>
+    </div>
+  </div>
+  <p id="xf-saved" class="xf-done" hidden></p>
+</div>
+<script type="application/json" id="xf-data">{{ page_data|tojson }}</script>
+<script type="module" src="{{ urls.static_plugins('datasette_extract', 'extract-files-run.js') }}"></script>
+{% endblock %}

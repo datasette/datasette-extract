@@ -18,7 +18,7 @@ dependencies = [
     "llm",
 ]
 [dependency-groups]
-dev = ["pytest", "pytest-asyncio", "pytest-recording", "llm-echo"]
+dev = ["pytest", "pytest-asyncio", "pytest-recording", "llm-echo", "datasette-files>=0.1a3"]
 
 [project.urls]
 Homepage = "https://github.com/datasette/datasette-extract"

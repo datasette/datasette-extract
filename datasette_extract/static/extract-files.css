@@ -1,0 +1,90 @@
+/* Create rows from files: the form, then the review table */
+.xf {
+  --ink: #111a35;
+  --muted: #5b6478;
+  --rule: #d8e6f5;
+  --accent: #1a56db;
+  --slate: #536978;
+  --good: #1c6b3f;
+  --good-bg: #e6f4ea;
+  --bad: #9b2c1f;
+  --bad-bg: #fcebe8;
+  max-width: 60rem;
+}
+.xf.xf-wide { max-width: none; }
+.xf * { box-sizing: border-box; }
+.xf [hidden] { display: none !important; }
+.xf h1 { text-wrap: balance; }
+.xf h2 { font-size: 1.15rem; margin: 0 0 0.6rem; }
+.xf-step { border-top: 1px solid var(--rule); padding: 1.25rem 0; }
+.xf-muted { color: var(--muted); font-size: 0.9rem; }
+.xf-files { columns: 16rem; margin: 0.5rem 0 0; padding: 0; list-style: none; font-size: 0.9rem; }
+.xf-files li { break-inside: avoid; overflow-wrap: anywhere; padding: 0.1rem 0; }
+.xf label.xf-label, .xf .xf-label { display: block; font-weight: 700; font-size: 0.9rem; margin: 0 0 0.3rem; }
+.xf input[type="text"], .xf select, .xf textarea {
+  width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid #b9cbe0;
+  border-radius: 5px; color: var(--ink); background: #fff; font: inherit; line-height: 1.35;
+}
+.xf input[type="text"][readonly] { background: #f1f5f9; }
+.xf textarea { min-height: 5.5rem; resize: vertical; }
+.xf :is(input, select, textarea, button, a, [contenteditable]):focus-visible {
+  outline: 3px solid rgba(26, 86, 219, 0.35); outline-offset: 1px;
+}
+.xf-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 0.75rem; margin: 1rem 0 0; padding: 0; border: 0; }
+.xf-choices label { display: flex; gap: 0.6rem; padding: 0.7rem 0.8rem; border: 1px solid #b9cbe0; border-radius: 6px; background: #fff; cursor: pointer; }
+.xf-choices label:has(:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.xf-choices strong { display: block; }
+.xf-choices input { margin-top: 0.3rem; }
+.xf-column { display: grid; grid-template-columns: minmax(8rem, 2fr) 7.5rem minmax(10rem, 4fr) 44px; gap: 0.5rem; margin-bottom: 0.5rem; }
+.xf-column.xf-heads { margin-bottom: 0.2rem; font-size: 0.85rem; font-weight: 700; }
+.xf-row { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
+.xf-row > .xf-grow { flex: 1 1 14rem; }
+.xf button { min-height: 44px; padding: 0.45rem 1rem; border: 1px solid #9fb4c8; border-radius: 5px; background: #fff; color: var(--ink); font: inherit; cursor: pointer; }
+.xf button:hover { background: #eef6ff; }
+.xf button.xf-primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+.xf button.xf-primary:hover { background: #1646b3; }
+.xf button:disabled { opacity: 0.55; cursor: default; }
+.xf button.xf-plain { border-color: transparent; background: none; padding: 0; font-size: 1.3rem; color: var(--muted); }
+.xf-error { padding: 0.6rem 0.8rem; border-left: 4px solid var(--bad); background: var(--bad-bg); color: #5f1a12; overflow-wrap: anywhere; }
+.xf-done { padding: 0.8rem; border-left: 4px solid var(--good); background: var(--good-bg); }
+
+/* Review */
+.xf progress { width: 100%; height: 8px; accent-color: var(--accent); }
+.xf-failed { margin: 0.75rem 0; padding: 0; list-style: none; }
+.xf-failed li { display: flex; gap: 0.75rem; align-items: center; justify-content: space-between; margin-bottom: 0.4rem; }
+.xf-failed li > span { min-width: 0; overflow-wrap: anywhere; }
+.xf-tablewrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: 8px; background: #fff; margin: 1rem 0; }
+.xf-table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+.xf-table th { text-align: left; background: #eef6ff; padding: 0.5rem 0.6rem; white-space: nowrap; }
+.xf-table td { vertical-align: top; padding: 0.5rem 0.6rem; border-top: 1px solid var(--rule); }
+.xf-table td.xf-value { min-width: 7rem; max-width: 22rem; overflow-wrap: anywhere; }
+.xf-table td.xf-value:hover { background: #f6faff; }
+.xf-table td.xf-number { min-width: 4rem; text-align: right; font-variant-numeric: tabular-nums; }
+.xf-table td.xf-value:empty::before { content: "none"; color: #707887; font-style: italic; }
+.xf-table td.xf-source { min-width: 17rem; max-width: 24rem; }
+.xf-table tr.xf-off td:not(.xf-tick) { opacity: 0.5; }
+.xf-table input[type="checkbox"] { width: 1.15rem; height: 1.15rem; }
+.xf-source blockquote { margin: 0.25rem 0 0; padding: 0; color: var(--muted); font-size: 0.85rem; }
+.xf-quote-good { background: #fff3a8; color: var(--ink); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.xf-badge { display: inline-block; padding: 0 0.45rem; border-radius: 3px; font-size: 0.78rem; white-space: nowrap; }
+.xf-badge.good { background: var(--good-bg); color: var(--good); }
+.xf-badge.bad { background: var(--bad-bg); color: var(--bad); }
+.xf-badge.none { background: #edf0f4; color: var(--slate); }
+.xf-source-name { overflow-wrap: anywhere; }
+.xf-savebar { position: sticky; bottom: 0; z-index: 2; padding: 0.75rem; margin: 0 -0.75rem; background: #f8fafb; border-top: 1px solid var(--rule); }
+.xf-check { display: inline-flex; gap: 0.5rem; align-items: center; min-height: 44px; }
+
+@media (max-width: 640px) {
+  .xf-heads { display: none !important; }
+  .xf-column { grid-template-columns: 1fr 6.5rem 44px; padding-bottom: 0.75rem; border-bottom: 1px solid var(--rule); }
+  .xf-column .xf-hint { grid-column: 1 / -1; grid-row: 2; }
+  .xf input[type="text"], .xf select, .xf textarea { font-size: 16px; }
+  .xf-tablewrap { border: 0; background: none; overflow: visible; }
+  .xf-table, .xf-table tbody, .xf-table tr, .xf-table td { display: block; width: auto; }
+  .xf-table thead { display: none; }
+  .xf-table tr { margin-bottom: 0.9rem; padding: 0.6rem 0.8rem; border: 1px solid var(--rule); border-radius: 8px; background: #fff; }
+  .xf-table td, .xf-table td.xf-source { min-width: 0; max-width: none; padding: 0.3rem 0; border: 0; }
+  .xf-table td.xf-value, .xf-table td.xf-number { max-width: none; min-height: 2.4rem; text-align: left; }
+  .xf-table td.xf-value::before { content: attr(data-label); display: block; color: var(--muted); font-size: 0.78rem; font-style: normal; }
+  .xf-table td.xf-value:empty::before { content: attr(data-label) ": none"; }
+}

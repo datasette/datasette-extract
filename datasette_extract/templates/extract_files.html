@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+
+{% block title %}Create rows from files{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ urls.static_plugins('datasette_extract', 'extract-files.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="xf">
+<h1>Create rows from files</h1>
+{% if files %}
+{% set readable = files|selectattr("readable")|list %}
+<p>AI reads {% if readable|length == 1 %}this file{% else %}these {{ readable|length }} files{% endif %} and fills in a table. You check the rows before anything is saved.</p>
+<details{% if files|length <= 6 %} open{% endif %}>
+  <summary>{{ files|length }} file{{ "" if files|length == 1 else "s" }} chosen</summary>
+  <ul class="xf-files">
+    {% for file in files %}
+    <li><a href="{{ urls.path('/-/files/' ~ file.id) }}">{{ file.filename }}</a>{% if not file.readable %} <span class="xf-badge bad">cannot be read</span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+</details>
+
+{% if not models %}
+<p class="xf-error">No AI model is available. Add one in the datasette-llm settings.</p>
+{% elif not readable %}
+<p class="xf-error">No installed plugin can read {{ "this kind of file" if files|length == 1 else "these kinds of files" }}.</p>
+{% else %}
+<form id="xf-form" autocomplete="off">
+  <section class="xf-step">
+    <h2>What do you want from them?</h2>
+    <label class="xf-label" for="xf-description">Describe the rows</label>
+    <textarea id="xf-description" placeholder="For example: the operator, date, aircraft and number of deaths in each accident"></textarea>
+    <fieldset class="xf-choices">
+      <legend class="xf-label">Rows to create</legend>
+      <label><input type="radio" name="mode" value="one" checked><span><strong>One row per file</strong> Compare the files: a date, a total, an outcome from each</span></label>
+      <label><input type="radio" name="mode" value="many"><span><strong>Many rows per file</strong> List what is inside: every recommendation, invoice line or name</span></label>
+    </fieldset>
+  </section>
+
+  <section class="xf-step">
+    <h2>Where should they go?</h2>
+    <div class="xf-row">
+      <div class="xf-grow"><label class="xf-label" for="xf-database">Database</label><select id="xf-database"></select></div>
+      <div class="xf-grow"><label class="xf-label" for="xf-target">Table</label><select id="xf-target"></select></div>
+      <div class="xf-grow" id="xf-name-field"><label class="xf-label" for="xf-table">New table name</label><input type="text" id="xf-table"></div>
+    </div>
+    <p id="xf-no-target" class="xf-error" hidden>You do not have permission to add rows to any database here.</p>
+  </section>
+
+  <section class="xf-step">
+    <h2>Columns</h2>
+    <div id="xf-suggest-area" class="xf-row">
+      <button type="button" id="xf-suggest">Suggest columns</button>
+      <span class="xf-muted" id="xf-suggest-note" role="status">AI looks at a sample of the files and proposes some.</span>
+    </div>
+    <div style="margin-top: 1rem">
+      <div class="xf-column xf-heads" aria-hidden="true"><span>Name</span><span>Type</span><span>Hint for the AI</span><span></span></div>
+      <div id="xf-columns"></div>
+      <button type="button" id="xf-add">Add a column</button>
+    </div>
+  </section>
+
+  <section class="xf-step">
+    <p id="xf-error" class="xf-error" role="alert" hidden></p>
+    <div class="xf-row">
+      <div class="xf-grow"{% if models|length < 2 %} hidden{% endif %}><label class="xf-label" for="xf-model">Model</label>
+        <select id="xf-model">{% for model in models %}<option value="{{ model.id }}"{% if model.id == default_model %} selected{% endif %}>{{ model.name }}</option>{% endfor %}</select></div>
+      <button type="submit" class="xf-primary" id="xf-start" style="align-self: end">Read {{ readable|length }} file{{ "" if readable|length == 1 else "s" }}</button>
+    </div>
+  </section>
+</form>
+{% endif %}
+{% else %}
+<p>Open a file and choose <strong>File actions</strong>, then <strong>Extract into a table</strong>. <a href="{{ urls.path('/-/files') }}">Browse files</a></p>
+{% endif %}
+
+{% if recent %}
+<section class="xf-step">
+  <h2>Recent extractions</h2>
+  <ul>
+    {% for run in recent %}
+    <li><a href="{{ urls.path('/-/extract/files/run/' ~ run.id) }}">{{ run.table_name }}</a> from {{ run.files }} file{{ "" if run.files == 1 else "s" }}
+      <span class="xf-muted">{% if run.status == "saved" %}{{ run.saved_count }} row{{ "" if run.saved_count == 1 else "s" }} saved{% elif run.status == "running" %}still reading{% elif run.status == "interrupted" %}interrupted{% else %}waiting for you to check{% endif %}, {{ run.created_at[:16] }} UTC</span></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+</div>
+{% if files %}
+<script type="application/json" id="xf-data">{{ page_data|tojson }}</script>
+<script type="module" src="{{ urls.static_plugins('datasette_extract', 'extract-files.js') }}"></script>
+{% endif %}
+{% endblock %}

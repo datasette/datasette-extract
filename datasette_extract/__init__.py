@@ -2,14 +2,22 @@ import asyncio
 import functools
 from datasette import hookimpl, Response, NotFound, Forbidden
 from datasette.permissions import Action
+from datasette.plugins import pm
 from datasette.resources import DatabaseResource, TableResource
 from datetime import datetime, timezone
 from sqlite_utils import Database
 import ijson
+from markupsafe import Markup
 import json
+import re
 from llm import Attachment
 import ulid
 import urllib
+
+from . import files as files_flow
+from . import hookspecs
+
+pm.add_hookspecs(hookspecs)
 
 __all__ = ("remove_null_bytes",)
 
@@ -36,6 +44,35 @@ def register_llm_purposes(datasette):
             description="Extract structured data from text and images into tables",
         )
     ]
+
+
+@hookimpl
+def startup(datasette):
+    async def inner():
+        await files_flow.startup(datasette)
+
+    return inner
+
+
+# Optional: only called when datasette-files is installed
+@hookimpl(optionalhook=True)
+def file_actions(datasette, actor, file):
+    async def inner():
+        return await files_flow.file_actions(datasette, actor, file)
+
+    return inner
+
+
+@hookimpl
+def render_cell(value, column):
+    # Datasette links full URLs already. Links to files are relative, so that
+    # they keep working if this Datasette moves to another address
+    if (
+        column.lstrip("_") == "source_url"
+        and isinstance(value, str)
+        and re.match(r"/-/\S+$", value)
+    ):
+        return Markup('<a href="{}">View source</a>').format(value)
 
 
 def get_config(datasette):
@@ -567,6 +604,7 @@ async def extract_progress_json(datasette, request):
 @hookimpl
 def register_routes():
     return [
+        *files_flow.ROUTES,
         (r"^/(?P<database>[^/]+)/-/extract$", extract_create_table),
         (r"^/(?P<database>[^/]+)/(?P<table>[^/]+)/-/extract$", extract_to_table),
         (r"^/-/extract/progress/(?P<task_id>\w+)$", extract_progress),
